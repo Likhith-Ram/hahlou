@@ -14,8 +14,6 @@ Run with:
 
 import io
 import math
-import os
-import tempfile
 import unittest
 from unittest.mock import MagicMock
 
@@ -32,7 +30,6 @@ from src.pipeline import (
 from src.config import (
     DURATION,
     HOP_LENGTH,
-    HISTORY_COLS,
     MIN_DURATION,
     N_MELS,
     SAMPLE_RATE,

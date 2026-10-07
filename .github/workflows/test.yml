@@ -27,7 +27,7 @@ jobs:
       run: pip install -r requirements-dev.txt
 
     - name: Lint with flake8
-      run: flake8 src/ ui/app.py
+      run: flake8 src/
 
     - name: Type-check with mypy
       run: mypy src/

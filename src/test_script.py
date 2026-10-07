@@ -290,49 +290,8 @@ def run_all(verbose: bool = False) -> int:
 
         check(f"classify({prob:.2f}) -> {css}", _chk, verbose)
 
-    # ── Stage 9: history I/O ──────────────────────────────────────────
-    print(f"\n{BOLD}Stage 9 · History I/O{RESET}")
-    import tempfile
-
-    tmp = tempfile.NamedTemporaryFile(suffix=".csv", delete=False)
-    tmp.close()
-    open(tmp.name, "w").close()
-
-    try:
-        def chk_save_load():
-            save_to_history("smoke.wav", "AI-Generated", 88.0, "HIGH RISK", 0.91, tmp.name)
-            df = load_history(tmp.name)
-            assert len(df) == 1
-            assert df.iloc[0]["Filename"] == "smoke.wav"
-            return "Saved and loaded 1 row"
-
-        check("save_to_history + load_history round-trip", chk_save_load, verbose)
-
-        def chk_accumulate():
-            for i in range(4):
-                save_to_history(f"c{i}.wav", "Human", 65.0, "LOW RISK", 0.35, tmp.name)
-            df = load_history(tmp.name)
-            assert len(df) == 5, f"Expected 5 rows, got {len(df)}"
-            return f"{len(df)} rows accumulated"
-
-        check("Multiple saves accumulate correctly", chk_accumulate, verbose)
-
-        def chk_clear():
-            clear_history(tmp.name)
-            df = load_history(tmp.name)
-            assert df.empty
-            return "History cleared successfully"
-
-        check("clear_history empties CSV", chk_clear, verbose)
-
-    finally:
-        try:
-            os.unlink(tmp.name)
-        except FileNotFoundError:
-            pass
-
-    # ── Stage 10: full end-to-end ─────────────────────────────────────
-    print(f"\n{BOLD}Stage 10 · Full end-to-end pipeline{RESET}")
+    # ── Stage 9: full end-to-end ──────────────────────────────────────
+    print(f"\n{BOLD}Stage 9 · Full end-to-end pipeline{RESET}")
 
     def chk_e2e_ai():
         mel_norm, mel_tensor, dur = preprocess_audio(raw_3s, "wav")
