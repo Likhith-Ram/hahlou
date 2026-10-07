@@ -1,10 +1,3 @@
-/**
- * app/(tabs)/index.tsx — Home / Dashboard screen.
- *
- * Shows aggregate detection statistics, server health status,
- * and a quick "How It Works" overview.
- */
-
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,9 +6,11 @@ import {
   StyleSheet,
   Text,
   View,
+  Pressable,
 } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 
 import { MetricCard } from '@/components/MetricCard';
 import { StatusDot } from '@/components/StatusDot';
@@ -27,11 +22,12 @@ import {
   surface,
   text as textColors,
 } from '@/constants/Colors';
-import { checkHealth, getStats, type HealthResponse, type HistoryStats } from '@/services/api';
+import { checkHealth, getStats, getHistory, type HealthResponse, type HistoryStats, type HistoryEntry } from '@/services/api';
 
 export default function HomeScreen() {
   const [stats, setStats] = useState<HistoryStats | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [recentHistory, setRecentHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,12 +35,18 @@ export default function HomeScreen() {
   const fetchData = useCallback(async () => {
     try {
       setError(null);
-      const [healthRes, statsRes] = await Promise.all([
-        checkHealth(),
-        getStats(),
+      const [healthRes, statsRes, historyRes] = await Promise.all([
+        checkHealth().catch(() => null),
+        getStats().catch(() => null),
+        getHistory(3, 0).catch(() => ({ total: 0, entries: [] })),
       ]);
       setHealth(healthRes);
-      setStats(statsRes.stats);
+      if (statsRes) setStats(statsRes.stats);
+      if (historyRes) setRecentHistory(historyRes.entries);
+      
+      if (!healthRes && !statsRes) {
+        throw new Error('Cannot reach server. Make sure the API is running.');
+      }
     } catch (err: any) {
       setError(
         err.message?.includes('Network')
@@ -57,12 +59,11 @@ export default function HomeScreen() {
     }
   }, []);
 
-  // Refresh data whenever the tab is focused
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
+      if (!health) setLoading(true);
       fetchData();
-    }, [fetchData]),
+    }, [fetchData, health]),
   );
 
   const onRefresh = () => {
@@ -74,140 +75,144 @@ export default function HomeScreen() {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color={brand.primary} />
-        <Text style={styles.loadingText}>Connecting to server…</Text>
+        <Text style={styles.loadingText}>Connecting to VaniGuard…</Text>
       </View>
     );
   }
+
+  const ActionCard = ({ title, desc, icon, route, color }: any) => (
+    <Pressable
+      style={({ pressed }) => [
+        styles.actionCard,
+        { opacity: pressed ? 0.8 : 1 }
+      ]}
+      onPress={() => router.push(route)}
+    >
+      <View style={[styles.actionIconContainer, { backgroundColor: color + '20' }]}>
+        <SymbolView name={icon} tintColor={color} size={28} />
+      </View>
+      <Text style={styles.actionTitle}>{title}</Text>
+      <Text style={styles.actionDesc}>{desc}</Text>
+    </Pressable>
+  );
 
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
       refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={brand.primary}
-          colors={[brand.primary]}
-        />
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={brand.primary} />
       }
     >
-      {/* Hero Header */}
-      <Animated.View entering={FadeInDown.duration(600)} style={styles.hero}>
-        <Text style={styles.heroTitle}>🎙️ VaniGuard</Text>
-        <Text style={styles.heroSubtitle}>
-          AI Voice-Clone Detection for Indian Languages
-        </Text>
-        <View style={styles.healthRow}>
+      {/* Header / Status */}
+      <Animated.View entering={FadeInDown.duration(400)} style={styles.header}>
+        <View style={styles.headerTop}>
+          <Text style={styles.greeting}>VaniGuard System</Text>
           <StatusDot
-            isOnline={health?.model_loaded ?? false}
-            label={health?.model_loaded ? 'Model Ready' : 'Model Unavailable'}
+            isOnline={health?.status === 'healthy'}
+            label={health?.status === 'healthy' ? 'Online' : 'Degraded'}
           />
-          <Text style={styles.versionText}>v{health?.version ?? '1.0.0'}</Text>
         </View>
+        <Text style={styles.subtitle}>
+          AI Voice-Clone Detection is {health?.model_loaded ? 'Active' : 'Unavailable'}
+        </Text>
       </Animated.View>
 
       {/* Error Banner */}
       {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>⚠️ {error}</Text>
+        <Animated.View entering={FadeInDown.duration(400).delay(100)} style={styles.errorBanner}>
+          <SymbolView name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' } as any} tintColor="#FDBA74" size={20} />
+          <Text style={styles.errorText}>{error}</Text>
+        </Animated.View>
+      )}
+
+      {/* Primary Actions */}
+      <Animated.View entering={FadeInDown.duration(400).delay(200)}>
+        <Text style={styles.sectionTitle}>Quick Actions</Text>
+        <View style={styles.actionGrid}>
+          <ActionCard
+            title="Analyze File"
+            desc="Upload audio for deep scan"
+            icon={{ ios: 'waveform.circle.fill', android: 'graphic_eq', web: 'graphic_eq' }}
+            color={brand.primaryLight}
+            route="/analyze"
+          />
+          <ActionCard
+            title="Live Monitor"
+            desc="Real-time mic analysis"
+            icon={{ ios: 'shield.checkered', android: 'shield', web: 'shield' }}
+            color={risk.low.border}
+            route="/monitor"
+          />
         </View>
-      )}
+      </Animated.View>
 
-      {/* Stats Grid */}
+      {/* Overview Stats */}
       {stats && (
-        <>
-          <Text style={styles.sectionTitle}>Detection Overview</Text>
+        <Animated.View entering={FadeInDown.duration(400).delay(300)}>
+          <Text style={styles.sectionTitle}>System Overview</Text>
           <View style={styles.metricsRow}>
-            <MetricCard label="Total Analyzed" value={stats.total} delay={0} />
+            <MetricCard label="Total Scans" value={stats.total} delay={0} />
             <MetricCard label="AI Detected" value={stats.ai_detected} delay={100} />
-            <MetricCard label="Human" value={stats.human_detected} delay={200} />
           </View>
           <View style={styles.metricsRow}>
-            <MetricCard
-              label="AI Detection Rate"
-              value={`${stats.ai_detection_rate}%`}
-              delay={300}
-            />
-            <MetricCard
-              label="Avg Confidence"
-              value={`${stats.avg_confidence}%`}
-              delay={400}
-            />
+            <MetricCard label="AI Rate" value={`${stats.ai_detection_rate}%`} delay={200} />
+            <MetricCard label="Avg Confidence" value={`${stats.avg_confidence}%`} delay={300} />
           </View>
-        </>
+        </Animated.View>
       )}
 
-      {/* How It Works */}
-      <Text style={styles.sectionTitle}>How It Works</Text>
-      <View style={styles.card}>
-        {PIPELINE_STEPS.map((step, i) => (
-          <View key={i} style={styles.step}>
-            <View style={styles.stepNum}>
-              <Text style={styles.stepNumText}>{i + 1}</Text>
-            </View>
-            <View style={styles.stepContent}>
-              <Text style={styles.stepTitle}>{step.title}</Text>
-              <Text style={styles.stepDesc}>{step.desc}</Text>
-            </View>
+      {/* Recent Activity */}
+      <Animated.View entering={FadeInDown.duration(400).delay(400)}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitleStyle}>Recent Activity</Text>
+          <Pressable onPress={() => router.push('/history')} hitSlop={10}>
+            <Text style={styles.seeAllText}>See All</Text>
+          </Pressable>
+        </View>
+        
+        {recentHistory.length > 0 ? (
+          <View style={styles.historyCard}>
+            {recentHistory.map((item, index) => {
+              const isHigh = item.risk_band.includes('HIGH');
+              const isSuspicious = item.risk_band.includes('SUSPICIOUS');
+              const isUncertain = item.risk_band.includes('UNCERTAIN');
+              
+              const bgColor = isHigh ? risk.high.bg : isSuspicious ? risk.suspicious.bg : isUncertain ? risk.uncertain.bg : risk.low.bg;
+              const textColor = isHigh ? risk.high.text : isSuspicious ? risk.suspicious.text : isUncertain ? risk.uncertain.text : risk.low.text;
+
+              return (
+                <View 
+                  key={item.id} 
+                  style={[
+                    styles.historyItem, 
+                    index < recentHistory.length - 1 && styles.historyItemBorder
+                  ]}
+                >
+                  <View style={styles.historyItemLeft}>
+                    <Text style={styles.historyFilename} numberOfLines={1}>{item.filename}</Text>
+                    <Text style={styles.historyTime}>{new Date(item.timestamp).toLocaleString()}</Text>
+                  </View>
+                  <View style={[styles.historyBadge, { backgroundColor: bgColor }]}>
+                    <Text style={[styles.historyBadgeText, { color: textColor }]}>
+                      {item.verdict === 'AI-Generated' ? 'AI' : item.verdict}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
           </View>
-        ))}
-      </View>
-
-      {/* Risk Bands */}
-      <Text style={styles.sectionTitle}>Risk Bands</Text>
-      <View style={styles.card}>
-        {RISK_BANDS.map((band, i) => (
-          <View key={i} style={[styles.riskRow, { backgroundColor: band.bg }]}>
-            <View style={[styles.riskDot, { backgroundColor: band.border }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.riskLabel, { color: band.textColor }]}>{band.label}</Text>
-              <Text style={styles.riskDesc}>{band.desc}</Text>
-            </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>No recent scans found.</Text>
           </View>
-        ))}
-      </View>
+        )}
+      </Animated.View>
 
-      {/* Model Info */}
-      <Text style={styles.sectionTitle}>Model Info</Text>
-      <View style={styles.card}>
-        <InfoRow label="Architecture" value="MobileNetV2" />
-        <InfoRow label="Format" value="ONNX (CPU)" />
-        <InfoRow label="Languages" value="Hindi · Tamil · Telugu" />
-        <InfoRow label="Dataset" value="AI4Bharat" />
-        <InfoRow label="Input" value="Log-Mel Spectrogram (128 bands)" />
-      </View>
-
-      <View style={{ height: spacing.xl }} />
+      <View style={{ height: spacing.xl * 2 }} />
     </ScrollView>
   );
 }
-
-function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.infoRow}>
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
-    </View>
-  );
-}
-
-const PIPELINE_STEPS = [
-  { title: 'Audio Ingestion', desc: 'File is uploaded and decoded' },
-  { title: 'Resampling', desc: 'Audio resampled to 16 kHz mono' },
-  { title: 'Trim / Pad', desc: 'Clip trimmed or padded to 3.0 seconds' },
-  { title: 'Feature Extraction', desc: 'Log-Mel Spectrogram (128 bands)' },
-  { title: 'Normalisation', desc: 'Min-max normalised to [0, 1]' },
-  { title: 'Inference', desc: 'MobileNetV2 (ONNX) → P(AI) ∈ [0, 1]' },
-  { title: 'Classification', desc: 'Probability → verdict + risk band' },
-];
-
-const RISK_BANDS = [
-  { label: 'HIGH RISK', desc: 'P(AI) ≥ 0.80', ...risk.high, textColor: risk.high.text },
-  { label: 'SUSPICIOUS', desc: 'P(AI) ≥ 0.60', ...risk.suspicious, textColor: risk.suspicious.text },
-  { label: 'UNCERTAIN', desc: 'P(AI) ∈ [0.40, 0.60)', ...risk.uncertain, textColor: risk.uncertain.text },
-  { label: 'LOW RISK', desc: 'P(AI) < 0.40', ...risk.low, textColor: risk.low.text },
-];
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: surface.background },
@@ -223,52 +228,50 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     fontSize: 14,
   },
-
-  // Hero
-  hero: {
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: surface.cardBorder,
-    padding: spacing.lg,
+  
+  // Header
+  header: {
     marginBottom: spacing.lg,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
   },
-  heroTitle: {
+  greeting: {
     fontSize: 28,
     fontWeight: '700',
     color: textColors.primary,
     letterSpacing: -0.5,
   },
-  heroSubtitle: {
-    fontSize: 14,
+  subtitle: {
+    fontSize: 15,
     color: textColors.secondary,
     marginTop: spacing.xs,
-    textAlign: 'center',
-  },
-  healthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginTop: spacing.md,
-  },
-  versionText: {
-    fontSize: 12,
-    color: textColors.muted,
   },
 
   // Error
   errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#431407',
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: '#F97316',
     padding: spacing.md,
-    marginBottom: spacing.md,
+    marginBottom: spacing.lg,
+    gap: spacing.sm,
   },
-  errorText: { color: '#FDBA74', fontSize: 13, textAlign: 'center' },
+  errorText: { color: '#FDBA74', fontSize: 14, flex: 1 },
 
   // Sections
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    marginBottom: spacing.sm,
+    marginTop: spacing.md,
+  },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
@@ -276,66 +279,110 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     marginTop: spacing.md,
   },
+  sectionTitleStyle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: textColors.primary,
+  },
+  seeAllText: {
+    color: brand.primaryLight,
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  
+  // Actions
+  actionGrid: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  actionCard: {
+    flex: 1,
+    backgroundColor: surface.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: surface.cardBorder,
+    padding: spacing.md,
+  },
+  actionIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  actionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: textColors.primary,
+    marginBottom: 4,
+  },
+  actionDesc: {
+    fontSize: 13,
+    color: textColors.secondary,
+  },
+
+  // Metrics
   metricsRow: {
     flexDirection: 'row',
     gap: spacing.sm,
     marginBottom: spacing.sm,
   },
 
-  // Card
-  card: {
+  // History
+  historyCard: {
     backgroundColor: surface.card,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: surface.cardBorder,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+    overflow: 'hidden',
   },
-
-  // Pipeline steps
-  step: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm + 2,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: surface.cardBorder,
-  },
-  stepNum: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: brand.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  stepNumText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  stepContent: { flex: 1 },
-  stepTitle: { color: textColors.primary, fontWeight: '600', fontSize: 14 },
-  stepDesc: { color: textColors.secondary, fontSize: 13, marginTop: 2 },
-
-  // Risk bands
-  riskRow: {
+  historyItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.sm + 2,
-    borderRadius: radius.sm,
-    marginBottom: spacing.xs,
-  },
-  riskDot: { width: 10, height: 10, borderRadius: 5 },
-  riskLabel: { fontWeight: '600', fontSize: 13 },
-  riskDesc: { color: textColors.secondary, fontSize: 12, marginTop: 1 },
-
-  // Info rows
-  infoRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
+    padding: spacing.md,
+  },
+  historyItemBorder: {
     borderBottomWidth: 1,
     borderBottomColor: surface.cardBorder,
   },
-  infoLabel: { color: textColors.secondary, fontSize: 14 },
-  infoValue: { color: textColors.primary, fontSize: 14, fontWeight: '600' },
+  historyItemLeft: {
+    flex: 1,
+    paddingRight: spacing.sm,
+  },
+  historyFilename: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: textColors.primary,
+    marginBottom: 4,
+  },
+  historyTime: {
+    fontSize: 12,
+    color: textColors.muted,
+  },
+  historyBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+  },
+  historyBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  emptyCard: {
+    backgroundColor: surface.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: surface.cardBorder,
+    padding: spacing.xl,
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: textColors.secondary,
+    fontSize: 14,
+  },
 });

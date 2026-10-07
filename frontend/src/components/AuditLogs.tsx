@@ -67,7 +67,14 @@ function mapScan(raw: RawScan): ScanItem {
 
 function exportCsv(items: ScanItem[]) {
   const header = "ID,Time,Language,Risk %,Verdict,Action";
-  const escape = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const escape = (v: string | number) => {
+    let str = String(v).replace(/"/g, '""');
+    // Prevent CSV injection (MED-20)
+    if (/^[=+\-@]/.test(str)) {
+      str = "'" + str;
+    }
+    return `"${str}"`;
+  };
   const rows = items.map(
     (i) => [i.id, i.time, i.language, i.risk, i.verdict, i.action].map(escape).join(",")
   );
@@ -164,8 +171,8 @@ export function AuditLogs() {
     if (nextCursor) fetchPage(nextCursor, true);
   };
 
-  // Derive unique languages for the filter dropdown
-  const languages = ["all", ...Array.from(new Set(items.map((i) => i.language).filter(Boolean)))];
+  // Hardcode available languages instead of deriving from client data (HIGH-16)
+  const languages = ["all", "English", "Hindi", "Telugu", "Tamil"];
 
   return (
     <div className="p-6 h-full flex flex-col gap-4">

@@ -14,34 +14,51 @@ import { API_BASE, API_KEY } from "@/lib/config";
 
 // ── OTP Modal ────────────────────────────────────────────────────────────────
 function OtpModal({ onClose }: { onClose: () => void }) {
-  const [phase, setPhase] = useState<"sending" | "waiting" | "verified">("sending");
-  const [otp, setOtp] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState(60);
+  const [phase, setPhase] = useState<"sending" | "waiting" | "verifying" | "verified">("sending");
+  const [otpInput, setOtpInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  
+  // Dummy caller phone for demo
+  const callerPhone = "+91 9999999999";
 
-  useEffect(() => {
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    const timer = setTimeout(() => { setOtp(code); setPhase("waiting"); }, 1200);
-    return () => clearTimeout(timer);
+  const sendOtp = useCallback(async () => {
+    setPhase("sending");
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/otp/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caller_phone: callerPhone })
+      });
+      if (!res.ok) throw new Error("Failed to send OTP");
+      setPhase("waiting");
+    } catch (err) {
+      setError("Failed to dispatch OTP to caller.");
+    }
   }, []);
 
   useEffect(() => {
-    if (phase !== "waiting" || secondsLeft <= 0) return;
-    const id = setInterval(() => setSecondsLeft((s) => s - 1), 1000);
-    return () => clearInterval(id);
-  }, [phase, secondsLeft]);
+    sendOtp();
+  }, [sendOtp]);
 
-  const handleResend = () => {
-    setSecondsLeft(60);
-    setPhase("sending");
-    setTimeout(() => {
-      setOtp(String(Math.floor(100000 + Math.random() * 900000)));
+  const handleVerify = async () => {
+    if (otpInput.length < 6) return;
+    setPhase("verifying");
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/otp/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caller_phone: callerPhone, code: otpInput })
+      });
+      if (!res.ok) throw new Error("Invalid code");
+      setPhase("verified");
+      setTimeout(onClose, 2200);
+    } catch (err) {
+      setError("Invalid or expired OTP");
       setPhase("waiting");
-    }, 1200);
-  };
-
-  const handleVerify = () => {
-    setPhase("verified");
-    setTimeout(onClose, 2200);
+      setOtpInput("");
+    }
   };
 
   return (
@@ -54,7 +71,6 @@ function OtpModal({ onClose }: { onClose: () => void }) {
         initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 20 }}
         className="bg-slate-900 border border-slate-700 rounded-2xl p-8 w-full max-w-sm shadow-2xl"
       >
-        {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-rose-500/20 flex items-center justify-center">
@@ -79,48 +95,37 @@ function OtpModal({ onClose }: { onClose: () => void }) {
             </motion.div>
           )}
 
-          {phase === "waiting" && (
+          {(phase === "waiting" || phase === "verifying") && (
             <motion.div key="waiting" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
               className="flex flex-col gap-5">
               <p className="text-sm text-slate-400 text-center">
-                Verification code sent to the caller&apos;s registered number.<br />
-                Share this code only with the verified caller:
+                Verification code sent to the caller's registered number.<br />
+                Ask the caller for the code and enter it below:
               </p>
+              
+              {error && <p className="text-rose-400 text-xs text-center">{error}</p>}
 
-              {/* 6-digit OTP tiles */}
-              <div className="flex gap-2 justify-center">
-                {otp.split("").map((digit, i) => (
-                  <motion.div key={i}
-                    initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
-                    transition={{ delay: i * 0.07 }}
-                    className="w-10 h-12 bg-slate-800 border border-slate-600 rounded-lg flex items-center justify-center text-xl font-mono font-bold text-rose-300">
-                    {digit}
-                  </motion.div>
-                ))}
-              </div>
+              <input
+                type="text"
+                maxLength={6}
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ""))}
+                placeholder="000000"
+                className="w-full text-center text-3xl tracking-widest font-mono py-4 bg-slate-800 border border-slate-600 rounded-lg text-rose-300 outline-none focus:border-rose-500 transition-colors"
+                disabled={phase === "verifying"}
+              />
 
-              {/* Conic countdown */}
-              <div className="flex items-center justify-center gap-2">
-                <div className="w-8 h-8 rounded-full flex items-center justify-center"
-                  style={{ background: `conic-gradient(#f43f5e ${(secondsLeft / 60) * 360}deg, #1e293b 0deg)` }}>
-                  <span className="bg-slate-900 rounded-full w-6 h-6 flex items-center justify-center text-xs text-rose-400 font-mono font-bold">
-                    {secondsLeft}
-                  </span>
-                </div>
-                <span className="text-xs text-slate-500">seconds remaining</span>
-              </div>
-
-              {secondsLeft === 0 && (
-                <button onClick={handleResend}
-                  className="flex items-center gap-1.5 text-sm text-indigo-400 hover:text-indigo-300 justify-center transition-colors">
-                  <RefreshCw className="w-3.5 h-3.5" /> Resend OTP
+              <div className="flex gap-2">
+                <button onClick={sendOtp}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition-colors text-sm">
+                  Resend
                 </button>
-              )}
-
-              <button onClick={handleVerify}
-                className="w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold transition-colors text-sm">
-                Mark as Verified
-              </button>
+                <button onClick={handleVerify}
+                  disabled={otpInput.length < 6 || phase === "verifying"}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 disabled:bg-rose-500/50 text-white font-semibold transition-colors text-sm flex items-center justify-center">
+                  {phase === "verifying" ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : "Verify"}
+                </button>
+              </div>
             </motion.div>
           )}
 
@@ -523,9 +528,9 @@ function MetricRow({ label, value, isHigh }: { label: string; value: number; isH
       <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
         <motion.div
           className={`h-full rounded-full ${isHigh ? "bg-rose-500" : "bg-emerald-500"}`}
-          initial={{ width: 0 }}
+          initial={false}
           animate={{ width: `${value}%` }}
-          transition={{ duration: 1, ease: "easeOut" }}
+          transition={{ type: "spring", bounce: 0, duration: 0.3 }}
         />
       </div>
     </div>

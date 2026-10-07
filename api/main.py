@@ -145,7 +145,9 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-API-Key"],
 )
 
+from api.routes import users, otp
 app.include_router(users.router)
+app.include_router(otp.router)
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────

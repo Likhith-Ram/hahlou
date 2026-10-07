@@ -17,6 +17,10 @@ models/*.pt
 __pycache__/
 *.pyc
 *.pyo
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 
 # Windows Explorer artifacts
 desktop.ini
@@ -28,4 +32,5 @@ Thumbs.db
 # Editor
 .idea/
 .vscode/
+.cursor/
 *.swp
