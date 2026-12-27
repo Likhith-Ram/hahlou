@@ -1,5 +1,5 @@
 """
-test_pipeline.py — Unit tests for the VaniGuard audio processing pipeline.
+test_pipeline.py — Unit tests for the Hahlou audio processing pipeline.
 
 Tests cover:
   - _decode_audio_bytes        (Stage 1 — decoding)
@@ -348,15 +348,15 @@ class TestStreamPipeline(unittest.TestCase):
     # ── Edge cases ────────────────────────────────────────────────────────
 
     def test_less_than_one_window_produces_no_results(self) -> None:
-        """Feeding < 4 s of audio should produce zero windows."""
+        """Feeding < 3 s of audio should produce zero windows."""
         sp = StreamPipeline(session=self._make_mock_session())
-        results = sp.write(_sine_wave(440.0, 3.0))
+        results = sp.write(_sine_wave(440.0, 2.0))
         self.assertEqual(len(results), 0)
 
     def test_exactly_one_window(self) -> None:
-        """Feeding exactly 4 s (= window_samples) should produce one window."""
+        """Feeding exactly 3 s (= window_samples) should produce one window."""
         sp = StreamPipeline(session=self._make_mock_session())
-        results = sp.write(_sine_wave(440.0, 4.0))
+        results = sp.write(_sine_wave(440.0, 3.0))
         self.assertEqual(len(results), 1)
 
     def test_reset_clears_state(self) -> None:

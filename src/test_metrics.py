@@ -1,4 +1,4 @@
-﻿"""
+"""
 src/test_metrics.py — Unit tests for EER evaluation and calibration.
 """
 

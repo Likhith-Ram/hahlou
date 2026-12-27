@@ -1,5 +1,5 @@
 """
-api/test_main.py — Integration tests for the VaniGuard FastAPI app.
+api/test_main.py — Integration tests for the Hahlou FastAPI app.
 
 Tests are updated to supply the X-API-Key header (CRIT-03 fix).
 The test key is injected via environment variable before the app is imported.
@@ -7,7 +7,6 @@ The test key is injected via environment variable before the app is imported.
 
 import io
 import os
-import struct
 import wave
 
 import numpy as np
@@ -16,14 +15,16 @@ from fastapi.testclient import TestClient
 
 # ── Inject a test API key BEFORE importing the app so security.py picks it up.
 TEST_KEY = "test-api-key-for-pytest"
-os.environ.setdefault("VANIGUARD_API_KEY", TEST_KEY)
+os.environ.setdefault("HAHLOU_API_KEY", TEST_KEY)
 
 from api.main import app  # noqa: E402  (must be after env var is set)
+
 
 @pytest.fixture
 def client():
     with TestClient(app) as c:
         yield c
+
 
 AUTH = {"X-API-Key": TEST_KEY}
 
@@ -130,3 +131,174 @@ def test_analyze_bad_extension(client):
         headers=AUTH,
     )
     assert response.status_code == 415
+
+
+# ── Call Context & Multi-layer Fusion Tests ───────────────────────────────────
+
+def test_context_analyze_endpoint_otp_threat(client):
+    """POST /api/context/analyze must detect OTP phishing and trigger alerts."""
+    payload = {
+        "transcript": "Hello, this is SBI Fraud Dept. Share the 6-digit OTP code immediately to avoid arrest.",
+        "speaker": "caller",
+        "prob_ai": 0.45,
+    }
+    response = client.post("/api/context/analyze", json=payload, headers=AUTH)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["threat_level"] in ("CRITICAL", "HIGH")
+    assert "OTP_CREDENTIAL_THEFT" in data["detected_categories"]
+    assert data["requires_immediate_alert"] is True
+    assert data["fused_assessment"]["should_alert_user"] is True
+    assert data["fused_assessment"]["recommended_action"] in ("CHALLENGE_WITH_OTP", "TERMINATE_CALL", "WARN_USER")
+    assert data["fused_assessment"]["intervention_tier"] in ("CHALLENGE", "INTERVENE")
+    assert "OTP Requested" in data["fused_assessment"]["evidence_chips"]
+    assert data["fused_assessment"]["intervention_tier"] in ("CHALLENGE", "INTERVENE")
+    assert "OTP Requested" in data["fused_assessment"]["evidence_chips"]
+
+
+def test_analyze_with_transcript_form_field(client):
+    """POST /analyze with optional transcript returns context_analysis and fused_assessment."""
+    buf = create_dummy_wav()
+    response = client.post(
+        "/analyze",
+        files={"file": ("test.wav", buf, "audio/wav")},
+        data={"transcript": "Please download AnyDesk app right now for remote desktop verification."},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert "context_analysis" in data
+    assert data["context_analysis"] is not None
+    assert "REMOTE_ACCESS_MALWARE" in data["context_analysis"]["detected_categories"]
+    assert "fused_assessment" in data
+    assert data["fused_assessment"]["should_alert_user"] is True
+
+
+def test_otp_requires_auth_and_rate_limits_attempts(client):
+    """OTP endpoints require X-API-Key and lock out after 5 failed attempts."""
+    unauth = client.post("/api/otp/send", json={"caller_phone": "+919999999999"})
+    assert unauth.status_code == 401
+
+    sent = client.post("/api/otp/send", json={"caller_phone": "+919999999999"}, headers=AUTH)
+    assert sent.status_code == 200
+
+    for _ in range(5):
+        res = client.post(
+            "/api/otp/verify",
+            json={"caller_phone": "+919999999999", "code": "000000"},
+            headers=AUTH,
+        )
+        assert res.status_code == 400
+
+    locked = client.post(
+        "/api/otp/verify",
+        json={"caller_phone": "+919999999999", "code": "000000"},
+        headers=AUTH,
+    )
+    assert locked.status_code == 429
+
+
+def test_scans_history_accepts_string_cursor(client):
+    """GET /api/scans/history must accept string cursors without 422."""
+    res = client.get("/api/scans/history?cursor=eyJ0ZXN0IjogMX0=", headers=AUTH)
+    assert res.status_code == 200
+
+
+def test_cors_blocks_untrusted_origin(client):
+    """Untrusted origins must not receive Access-Control-Allow-Origin."""
+    res = client.options(
+        "/api/health",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert "access-control-allow-origin" not in res.headers
+
+
+def test_delete_history_requires_auth(client):
+    """DELETE /api/history must require X-API-Key and succeed when authorized."""
+    unauth = client.delete("/api/history")
+    assert unauth.status_code in (401, 403)
+    res = client.delete("/api/history", headers=AUTH)
+    assert res.status_code == 200
+    assert "message" in res.json()
+
+
+# ── Compact-loop security regression tests ────────────────────────────────────
+
+def test_analyze_rejects_spoofed_non_audio_mime(client):
+    """Non-audio MIME types must be rejected even if filename ends with .wav."""
+    buf = io.BytesIO(b"<script>alert(1)</script>")
+    res = client.post(
+        "/analyze",
+        files={"file": ("spoof.wav", buf, "text/html")},
+        headers=AUTH,
+    )
+    assert res.status_code == 415
+
+
+def test_otp_send_enforces_resend_cooldown(client):
+    """Repeated /api/otp/send for the same phone within cooldown returns 429."""
+    phone = "+919876543210"
+    first = client.post("/api/otp/send", json={"caller_phone": phone}, headers=AUTH)
+    assert first.status_code == 200
+    second = client.post("/api/otp/send", json={"caller_phone": phone}, headers=AUTH)
+    assert second.status_code == 429
+
+
+def test_users_limit_bounds_rejected(client):
+    """GET /api/users/ must reject out-of-bounds limit values with 422."""
+    res = client.get("/api/users/?limit=99999", headers=AUTH)
+    assert res.status_code == 422
+
+
+def test_stream_rejects_oversized_text_and_nan_pcm(client):
+    """WebSocket /stream must close on oversized text frames or NaN PCM chunks."""
+    with client.websocket_connect("/stream") as ws:
+        ws.send_text(TEST_KEY)
+        ws.send_text("x" * (20 * 1024))
+        close_msg = ws.receive()
+        assert close_msg["type"] == "websocket.close"
+        assert close_msg["code"] == 4009
+
+    with client.websocket_connect("/stream") as ws:
+        ws.send_text(TEST_KEY)
+        nan_chunk = np.array([0.0, float("nan"), 0.1, -0.1], dtype=np.float32)
+        ws.send_bytes(nan_chunk.tobytes())
+        close_msg = ws.receive()
+        assert close_msg["type"] == "websocket.close"
+        assert close_msg["code"] == 4010
+
+
+def test_root_and_favicon_no_404(client):
+    """GET / and GET /favicon.ico must not return 404."""
+    root = client.get("/")
+    assert root.status_code == 200
+    assert root.json()["service"] == "Hahlou API"
+    fav = client.get("/favicon.ico")
+    assert fav.status_code == 204
+
+
+def test_analyze_empty_and_unsupported_codec(client):
+    """Empty audio returns 422; undecodable .m4a returns 415 (never 500)."""
+    empty = client.post(
+        "/analyze",
+        files={"file": ("empty.wav", io.BytesIO(b""), "audio/wav")},
+        headers=AUTH,
+    )
+    assert empty.status_code == 422
+
+    m4a = client.post(
+        "/analyze",
+        files={"file": ("note.m4a", io.BytesIO(b"fake"), "audio/mp4")},
+        headers=AUTH,
+    )
+    assert m4a.status_code == 415
+
+    corrupt = client.post(
+        "/analyze",
+        files={"file": ("bad.wav", io.BytesIO(b"not-a-real-wav"), "audio/wav")},
+        headers=AUTH,
+    )
+    assert corrupt.status_code == 422

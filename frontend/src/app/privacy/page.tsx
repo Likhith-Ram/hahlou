@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
-  description: "How VaniGuard handles your data — what we collect, how we use it, and your rights.",
+  description: "How Hahlou handles your data — what we collect, how we use it, and your rights.",
 };
 
 export default function PrivacyPage() {
@@ -14,7 +14,7 @@ export default function PrivacyPage() {
       {[
         {
           title: "1. What We Collect",
-          body: "VaniGuard processes audio files you upload solely to perform AI-voice detection. We do not store raw audio bytes after analysis. We store only the detection result (verdict, confidence score, risk band, timestamp) in a local history log.",
+          body: "Hahlou processes audio files you upload solely to perform AI-voice detection. We do not store raw audio bytes after analysis. We store only the detection result (verdict, confidence score, risk band, timestamp) in a local history log.",
         },
         {
           title: "2. How We Use Your Data",
@@ -22,7 +22,7 @@ export default function PrivacyPage() {
         },
         {
           title: "3. Cookies & Analytics",
-          body: "VaniGuard uses no third-party tracking cookies. Anonymous usage analytics may be collected by the hosting provider (Streamlit Cloud) subject to their own privacy policy.",
+          body: "Hahlou uses no third-party tracking cookies. Anonymous usage analytics may be collected by your hosting provider subject to their own privacy policy.",
         },
         {
           title: "4. Data Retention",
@@ -30,7 +30,7 @@ export default function PrivacyPage() {
         },
         {
           title: "5. Contact",
-          body: "For privacy questions, contact us at privacy@vaniguard.ai",
+          body: "For privacy questions, contact us at privacy@hahlou.ai",
         },
       ].map(({ title, body }) => (
         <section

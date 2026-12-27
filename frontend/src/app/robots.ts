@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
+  const base = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
   return {
     rules: { userAgent: "*", allow: "/" },
-    sitemap: "https://vaniguard-o3g9gcuwexus9ucjquajhc.streamlit.app/sitemap.xml",
+    sitemap: `${base}/sitemap.xml`,
   };
 }

@@ -1,459 +1,521 @@
 /**
- * app/(tabs)/analyze.tsx — Analyze screen.
+ * app/(tabs)/analyze.tsx — Analyze screen matching Stitch Analyze.html.
  *
- * Two modes:
- *   1. Upload an audio file from device storage
- *   2. Record audio from the microphone
- *
- * After recording/uploading, sends audio to the API and displays results.
+ * Picks an audio clip, optionally accepts a caller transcript for fused
+ * acoustic + context analysis via POST /analyze, and presents the editorial
+ * threat meter, evidence chips, and OTP challenge trigger.
  */
 
-import React, { useRef, useState } from 'react';
+import * as DocumentPicker from 'expo-document-picker';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
-import { Audio } from 'expo-av';
-import * as DocumentPicker from 'expo-document-picker';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { VerdictBanner } from '@/components/VerdictBanner';
-import { brand, radius, spacing, status, surface, text as textColors } from '@/constants/Colors';
-import { detectAudio, type DetectionResult } from '@/services/api';
+import { EditorialHeader } from '@/components/EditorialChrome';
+import { colors, radius, spacing, typography } from '@/constants/Colors';
+import {
+  ApiError,
+  detectAudio,
+  sendCallerOtp,
+  tierLabel,
+  type DetectionResult,
+  type InterventionTier,
+} from '@/services/api';
 
-type Mode = 'idle' | 'recording' | 'uploading' | 'analyzing';
+interface SelectedFile {
+  uri: string;
+  name: string;
+  mimeType: string;
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function deriveTier(result: DetectionResult): InterventionTier {
+  if (result.fused_assessment?.intervention_tier) {
+    return result.fused_assessment.intervention_tier;
+  }
+  if (result.risk_level === 'high') return 'INTERVENE';
+  if (result.risk_level === 'suspicious' || result.risk_level === 'uncertain') {
+    return 'CHALLENGE';
+  }
+  return 'MONITOR';
+}
+
+function tierColor(tier: InterventionTier): string {
+  if (tier === 'INTERVENE') return colors.tertiary;
+  if (tier === 'CHALLENGE') return colors.secondary;
+  return colors.primary;
+}
 
 export default function AnalyzeScreen() {
-  const [mode, setMode] = useState<Mode>('idle');
-  const [result, setResult] = useState<DetectionResult | null>(null);
+  const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
+  const [transcript, setTranscript] = useState('');
+  const [callerPhone, setCallerPhone] = useState('');
+  const [showOtpInput, setShowOtpInput] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpMessage, setOtpMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [recordingDuration, setRecordingDuration] = useState(0);
-  const recordingRef = useRef<Audio.Recording | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [result, setResult] = useState<DetectionResult | null>(null);
 
-  // Pulse animation for recording indicator
-  const pulseOpacity = useSharedValue(1);
-  const pulseStyle = useAnimatedStyle(() => ({
-    opacity: pulseOpacity.value,
-  }));
-
-  const resetState = () => {
-    setResult(null);
-    setError(null);
-    setMode('idle');
-    setRecordingDuration(0);
-  };
-
-  // ── File Upload ──────────────────────────────────────────────────────
-
-  const handleUpload = async () => {
+  const pickFile = async () => {
     try {
-      resetState();
-      const pickerResult = await DocumentPicker.getDocumentAsync({
+      setError(null);
+      setOtpMessage(null);
+      const picked = await DocumentPicker.getDocumentAsync({
         type: ['audio/*'],
         copyToCacheDirectory: true,
       });
-
-      if (pickerResult.canceled) return;
-
-      const file = pickerResult.assets[0];
-      if (!file) return;
-
-      // Validate size (50 MB)
-      if (file.size && file.size > 50 * 1024 * 1024) {
-        setError('File too large. Maximum size is 50 MB.');
+      if (picked.canceled || !picked.assets?.[0]) {
         return;
       }
-
-      setMode('analyzing');
-      const detection = await detectAudio(
-        file.uri,
-        file.name || 'audio.wav',
-        file.mimeType || 'audio/wav',
-      );
-      setResult(detection);
-      setMode('idle');
-    } catch (err: any) {
-      setError(err.detail || err.message || 'Failed to analyze audio');
-      setMode('idle');
-    }
-  };
-
-  // ── Microphone Recording ─────────────────────────────────────────────
-
-  const startRecording = async () => {
-    try {
-      resetState();
-
-      // Request permissions
-      const permission = await Audio.requestPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          'Permission Required',
-          'Microphone access is needed to record audio for analysis.',
+      const asset = picked.assets[0];
+      const name = asset.name || 'audio.wav';
+      const ext = name.split('.').pop()?.toLowerCase() ?? '';
+      if (ext === 'm4a' || ext === 'aac' || ext === 'webm') {
+        setError(
+          `.${ext.toUpperCase()} is not decoded natively on the server yet. Select WAV, FLAC, OGG, Opus, or MP3.`,
         );
         return;
       }
-
-      // Configure audio
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      setSelectedFile({
+        uri: asset.uri,
+        name,
+        mimeType: asset.mimeType || 'audio/wav',
       });
-
-      // Start recording in WAV format for best compatibility
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY,
-      );
-      recordingRef.current = recording;
-      setMode('recording');
-
-      // Start pulse animation
-      pulseOpacity.value = withRepeat(
-        withTiming(0.3, { duration: 800 }),
-        -1,
-        true,
-      );
-
-      // Duration timer
-      setRecordingDuration(0);
-      timerRef.current = setInterval(() => {
-        setRecordingDuration(d => d + 1);
-      }, 1000);
+      setResult(null);
     } catch (err: any) {
-      setError('Failed to start recording: ' + (err.message || err));
-      setMode('idle');
+      setError(err?.message || 'Could not select audio file.');
     }
   };
 
-  const stopRecording = async () => {
+  const runAnalysis = async () => {
+    if (!selectedFile) {
+      await pickFile();
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setOtpMessage(null);
     try {
-      // Stop timer
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-
-      // Stop pulse
-      pulseOpacity.value = 1;
-
-      const recording = recordingRef.current;
-      if (!recording) return;
-
-      setMode('analyzing');
-      await recording.stopAndUnloadAsync();
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-
-      const uri = recording.getURI();
-      recordingRef.current = null;
-
-      if (!uri) {
-        setError('Recording failed — no audio file created.');
-        setMode('idle');
-        return;
-      }
-
-      // Send to API
-      const detection = await detectAudio(uri, 'recording.m4a', 'audio/m4a');
-      setResult(detection);
-      setMode('idle');
+      const res = await detectAudio(
+        selectedFile.uri,
+        selectedFile.name,
+        selectedFile.mimeType,
+        transcript,
+      );
+      setResult(res);
     } catch (err: any) {
-      setError(err.detail || err.message || 'Failed to analyze recording');
-      setMode('idle');
+      if (err instanceof ApiError) {
+        setError(err.detail);
+      } else {
+        setError(err?.message || 'Could not reach the Hahlou backend.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
-  const formatDuration = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${s.toString().padStart(2, '0')}`;
+  const handleOtpChallenge = async () => {
+    if (!showOtpInput) {
+      setShowOtpInput(true);
+      setOtpMessage(null);
+      return;
+    }
+    const phone = callerPhone.trim();
+    if (!phone) {
+      Alert.alert('Phone required', 'Enter the caller number to send a verification OTP.');
+      return;
+    }
+    setOtpSending(true);
+    setOtpMessage(null);
+    try {
+      await sendCallerOtp(phone);
+      setOtpMessage(
+        'Demo OTP request recorded on backend. SMS delivery is mocked in v1.',
+      );
+    } catch (err: any) {
+      setOtpMessage(
+        err instanceof ApiError
+          ? err.detail
+          : 'Could not reach OTP endpoint.',
+      );
+    } finally {
+      setOtpSending(false);
+    }
   };
 
-  // ── Render ───────────────────────────────────────────────────────────
+  const scorePct = result
+    ? Math.round(
+        result.fused_assessment?.overall_risk_pct ?? result.probability * 100,
+      )
+    : null;
+  const tier = result ? deriveTier(result) : 'MONITOR';
+  const accent = tierColor(tier);
+  const evidenceChips = result
+    ? (result.fused_assessment?.evidence_chips?.length
+        ? result.fused_assessment.evidence_chips
+        : [
+            result.is_ai ? 'Synthetic harmonics' : 'Natural acoustics',
+            result.model_loaded ? 'ONNX MobileNetV2' : 'Fallback mode',
+          ])
+    : [];
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-    >
-      <Text style={styles.heading}>Analyze Audio</Text>
-      <Text style={styles.subtitle}>
-        Upload a file or record from the microphone to detect AI-generated voice.
-      </Text>
-
-      {/* Action Buttons */}
-      {mode === 'idle' && !result && (
-        <Animated.View entering={FadeInDown.duration(500)} style={styles.actions}>
-          {/* Upload Button */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.actionCard,
-              pressed && styles.actionPressed,
-            ]}
-            onPress={handleUpload}
-          >
-            <Text style={styles.actionIcon}>📁</Text>
-            <Text style={styles.actionTitle}>Upload File</Text>
-            <Text style={styles.actionDesc}>
-              WAV, MP3, OGG, FLAC, M4A{'\n'}Max 50 MB
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <EditorialHeader />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.topSection}>
+          {/* Audio File Context Row */}
+          <View style={styles.fileRow}>
+            <Text style={styles.fileText} numberOfLines={1}>
+              {selectedFile ? selectedFile.name : 'No audio file selected'}
             </Text>
-          </Pressable>
-
-          {/* Record Button */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.actionCard,
-              pressed && styles.actionPressed,
-            ]}
-            onPress={startRecording}
-          >
-            <Text style={styles.actionIcon}>🎤</Text>
-            <Text style={styles.actionTitle}>Record Audio</Text>
-            <Text style={styles.actionDesc}>
-              Record from mic{'\n'}Minimum 0.5 seconds
+            <Text style={styles.fileDuration}>
+              {result ? formatDuration(result.duration_s) : '--:--'}
             </Text>
-          </Pressable>
-        </Animated.View>
-      )}
+          </View>
 
-      {/* Recording State */}
-      {mode === 'recording' && (
-        <Animated.View entering={FadeIn.duration(400)} style={styles.recordingContainer}>
-          <Animated.View style={[styles.recordingDot, pulseStyle]} />
-          <Text style={styles.recordingLabel}>Recording…</Text>
-          <Text style={styles.recordingTimer}>{formatDuration(recordingDuration)}</Text>
-          <Text style={styles.recordingHint}>
-            Record at least 0.5 seconds. Longer clips give better accuracy.
-          </Text>
-          <Pressable
-            style={({ pressed }) => [
-              styles.stopButton,
-              pressed && { opacity: 0.8 },
-            ]}
-            onPress={stopRecording}
-          >
-            <View style={styles.stopIcon} />
-            <Text style={styles.stopText}>Stop & Analyze</Text>
-          </Pressable>
-        </Animated.View>
-      )}
+          {/* Threat Score & Tier */}
+          {result && scorePct !== null ? (
+            <View style={styles.scoreSection}>
+              <View style={styles.scoreHeader}>
+                <Text style={styles.metaLabel}>Threat score (0–100)</Text>
+                <Text style={[styles.metaLabel, { color: accent }]}>
+                  {tierLabel(tier)}
+                </Text>
+              </View>
 
-      {/* Analyzing State */}
-      {(mode === 'analyzing' || mode === 'uploading') && (
-        <View style={styles.analyzingContainer}>
-          <ActivityIndicator size="large" color={brand.primary} />
-          <Text style={styles.analyzingText}>Analyzing audio…</Text>
-          <Text style={styles.analyzingHint}>
-            Decoding → Feature extraction → AI inference
-          </Text>
+              <View style={styles.scoreValueRow}>
+                <Text style={[styles.scoreNumber, { color: accent }]}>
+                  {scorePct}
+                </Text>
+                <Text style={styles.scoreDenom}>/ 100</Text>
+              </View>
+
+              <View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityValue={{ min: 0, max: 100, now: scorePct }}
+                accessibilityLabel={`Threat score ${scorePct} out of 100`}
+                style={styles.meterTrack}
+              >
+                <View
+                  style={[
+                    styles.meterFill,
+                    {
+                      width: `${Math.max(0, Math.min(100, scorePct))}%`,
+                      backgroundColor: accent,
+                    },
+                  ]}
+                />
+              </View>
+
+              <Text style={styles.summaryText}>
+                {result.fused_assessment?.alert_message || result.risk_band}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.emptySection}>
+              <Text style={styles.emptyHeadline}>Inspect a voice recording</Text>
+              <Text style={styles.summaryText}>
+                Upload a WAV, FLAC, OGG, Opus, or MP3 clip (minimum 0.5 s).
+                Batch analysis scores the first 3.0 seconds of audio.
+              </Text>
+            </View>
+          )}
+
+          {/* Optional transcript context input */}
+          <View style={styles.transcriptSection}>
+            <Text style={styles.metaLabel}>Optional call transcript (context fusion)</Text>
+            <TextInput
+              value={transcript}
+              onChangeText={setTranscript}
+              placeholder="Paste words spoken by the caller to check scam cues"
+              placeholderTextColor={colors.outline}
+              multiline
+              style={styles.textInput}
+            />
+          </View>
+
+          {/* Explainable Evidence Chips */}
+          {result ? (
+            <View style={styles.evidenceSection}>
+              <Text style={styles.metaLabel}>Explainable evidence</Text>
+              <View style={styles.chipWrap}>
+                {evidenceChips.map((chip) => (
+                  <View key={chip} style={styles.chip}>
+                    <Text style={styles.chipText}>{chip}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {error ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          {showOtpInput && result ? (
+            <View style={styles.otpSection}>
+              <Text style={styles.metaLabel}>Caller phone number (mocked SMS in v1)</Text>
+              <TextInput
+                value={callerPhone}
+                onChangeText={setCallerPhone}
+                placeholder="+91 98204 11892"
+                placeholderTextColor={colors.outline}
+                keyboardType="phone-pad"
+                style={styles.textInput}
+              />
+              {otpMessage ? (
+                <Text style={styles.otpNote}>{otpMessage}</Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
-      )}
 
-      {/* Error */}
-      {error && (
-        <Animated.View entering={FadeIn.duration(300)} style={styles.errorBanner}>
-          <Text style={styles.errorText}>❌ {error}</Text>
-          <Pressable style={styles.retryButton} onPress={resetState}>
-            <Text style={styles.retryText}>Try Again</Text>
-          </Pressable>
-        </Animated.View>
-      )}
+        {/* Actions */}
+        <View style={styles.actions}>
+          {result ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={otpSending}
+              onPress={handleOtpChallenge}
+              style={[styles.primaryBtn, otpSending && styles.btnDisabled]}
+            >
+              {otpSending ? (
+                <ActivityIndicator color={colors.onPrimary} />
+              ) : (
+                <Text style={styles.primaryBtnText}>
+                  {showOtpInput ? 'Send OTP challenge' : 'Verify caller via OTP'}
+                </Text>
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading}
+              onPress={runAnalysis}
+              style={[styles.primaryBtn, loading && styles.btnDisabled]}
+            >
+              {loading ? (
+                <ActivityIndicator color={colors.onPrimary} />
+              ) : (
+                <Text style={styles.primaryBtnText}>
+                  {selectedFile ? 'Analyze selected file' : 'Select audio file'}
+                </Text>
+              )}
+            </Pressable>
+          )}
 
-      {/* Results */}
-      {result && (
-        <>
-          <VerdictBanner result={result} />
           <Pressable
-            style={({ pressed }) => [
-              styles.newAnalysisButton,
-              pressed && { opacity: 0.8 },
-            ]}
-            onPress={resetState}
+            accessibilityRole="button"
+            disabled={loading}
+            onPress={pickFile}
+            style={styles.secondaryBtn}
           >
-            <Text style={styles.newAnalysisText}>🔄 New Analysis</Text>
+            <Text style={styles.secondaryBtnText}>
+              {selectedFile ? 'Select another audio file' : 'Browse device files'}
+            </Text>
           </Pressable>
-        </>
-      )}
-
-      <View style={{ height: spacing.xl }} />
-    </ScrollView>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: surface.background },
-  content: { padding: spacing.md },
-
-  heading: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: textColors.primary,
-    letterSpacing: -0.5,
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.background,
   },
-  subtitle: {
-    fontSize: 14,
-    color: textColors.secondary,
-    marginTop: spacing.xs,
-    marginBottom: spacing.lg,
-    lineHeight: 20,
+  scroll: {
+    flex: 1,
   },
-
-  // Action cards
-  actions: {
+  content: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.pageX,
+    paddingVertical: spacing.xxl,
+    gap: spacing.xl,
+  },
+  topSection: {
+    gap: spacing.xl,
+  },
+  fileRow: {
+    paddingBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.outlineVariant,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.md,
   },
-  actionCard: {
+  fileText: {
+    ...typography.monoSm,
+    color: colors.onSurfaceVariant,
     flex: 1,
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: surface.cardBorder,
-    padding: spacing.lg,
-    alignItems: 'center',
   },
-  actionPressed: {
-    backgroundColor: surface.elevated,
-    transform: [{ scale: 0.97 }],
-  },
-  actionIcon: { fontSize: 40, marginBottom: spacing.sm },
-  actionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: textColors.primary,
-    marginBottom: spacing.xs,
-  },
-  actionDesc: {
-    fontSize: 12,
-    color: textColors.muted,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-
-  // Recording
-  recordingContainer: {
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: status.error,
-    padding: spacing.xl,
-    alignItems: 'center',
-  },
-  recordingDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: status.error,
-    marginBottom: spacing.md,
-  },
-  recordingLabel: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: status.error,
-    marginBottom: spacing.xs,
-  },
-  recordingTimer: {
-    fontSize: 48,
-    fontWeight: '700',
-    color: textColors.primary,
+  fileDuration: {
+    ...typography.monoSm,
+    color: colors.onSurfaceVariant,
     fontVariant: ['tabular-nums'],
-    marginBottom: spacing.sm,
   },
-  recordingHint: {
-    fontSize: 13,
-    color: textColors.muted,
-    textAlign: 'center',
-    marginBottom: spacing.lg,
+  scoreSection: {
+    gap: spacing.md,
   },
-  stopButton: {
+  scoreHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: status.error,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+  },
+  metaLabel: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
+  },
+  scoreValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
     gap: spacing.sm,
   },
-  stopIcon: {
-    width: 16,
-    height: 16,
-    borderRadius: 3,
-    backgroundColor: '#fff',
+  scoreNumber: {
+    ...typography.monoLg,
+    fontVariant: ['tabular-nums'],
   },
-  stopText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
+  scoreDenom: {
+    ...typography.monoMd,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
   },
-
-  // Analyzing
-  analyzingContainer: {
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
+  meterTrack: {
+    width: '100%',
+    height: 2,
+    backgroundColor: colors.outlineVariant,
+  },
+  meterFill: {
+    height: 2,
+  },
+  emptySection: {
+    gap: spacing.sm,
+  },
+  emptyHeadline: {
+    ...typography.headlineLg,
+    color: colors.onSurface,
+  },
+  summaryText: {
+    ...typography.bodyLg,
+    color: colors.onSurfaceVariant,
+  },
+  transcriptSection: {
+    paddingTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
+    gap: spacing.sm,
+  },
+  textInput: {
     borderWidth: 1,
-    borderColor: brand.primary,
-    padding: spacing.xl,
-    alignItems: 'center',
+    borderColor: colors.outlineVariant,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: colors.onSurface,
+    backgroundColor: colors.surfaceLowest,
+    ...typography.bodyMd,
   },
-  analyzingText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: textColors.primary,
-    marginTop: spacing.md,
+  evidenceSection: {
+    paddingTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
+    gap: spacing.md,
   },
-  analyzingHint: {
-    fontSize: 13,
-    color: textColors.muted,
-    marginTop: spacing.xs,
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
-
-  // Error
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  chipText: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
+  },
   errorBanner: {
-    backgroundColor: '#431407',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: '#F97316',
-    padding: spacing.lg,
-    alignItems: 'center',
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.error,
   },
   errorText: {
-    color: '#FDBA74',
-    fontSize: 14,
-    textAlign: 'center',
-    marginBottom: spacing.md,
+    ...typography.bodyMd,
+    color: colors.error,
   },
-  retryButton: {
-    backgroundColor: '#F97316',
-    borderRadius: radius.sm,
+  otpSection: {
+    paddingTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
+    gap: spacing.sm,
+  },
+  otpNote: {
+    ...typography.labelMd,
+    color: colors.secondary,
+  },
+  actions: {
+    paddingTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
+    gap: spacing.md,
+  },
+  primaryBtn: {
+    width: '100%',
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-  },
-  retryText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-
-  // New analysis
-  newAnalysisButton: {
-    backgroundColor: brand.primary,
-    borderRadius: radius.md,
-    padding: spacing.md,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
     alignItems: 'center',
-    marginTop: spacing.md,
   },
-  newAnalysisText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
+  primaryBtnText: {
+    ...typography.labelLg,
+    color: colors.onPrimary,
+  },
+  secondaryBtn: {
+    width: '100%',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    ...typography.labelLg,
+    color: colors.onSurface,
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
 });

@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from api.models.models import User, TrustedContact
 
+
 class UserRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -27,7 +28,7 @@ class UserRepository:
             select(User).options(selectinload(User.contacts)).where(User.phone_number == phone_number)
         )
         return result.scalars().first()
-    
+
     async def get_all_users(self, limit: int = 20, offset: int = 0) -> List[User]:
         result = await self.db.execute(
             select(User).limit(limit).offset(offset)
@@ -47,7 +48,7 @@ class UserRepository:
         user = await self.get_user_by_id(user_id)
         if not user:
             return None
-            
+
         contact = TrustedContact(
             user_id=user_id,
             contact_name=contact_name,

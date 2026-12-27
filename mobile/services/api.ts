@@ -1,31 +1,61 @@
 /**
- * services/api.ts — VaniGuard API client.
+ * services/api.ts — Hahlou API client.
  *
  * All communication with the FastAPI backend goes through this module.
- * The mobile app should never make raw fetch() calls directly.
+ * Set EXPO_PUBLIC_API_URL and EXPO_PUBLIC_API_KEY in mobile/.env for physical
+ * devices or deployed environments.
  */
 
-// ── Configuration ────────────────────────────────────────────────────────
-// Change this to your deployed server URL when not running locally.
-// For local development with Expo Go:
-//   - Android emulator: use 10.0.2.2 (maps to host's localhost)
-//   - Physical device: use your computer's LAN IP (e.g. 192.168.1.x)
-//   - iOS simulator: use localhost
 import { Platform } from 'react-native';
 
+declare const process: { env: Record<string, string | undefined> };
+
 const getBaseUrl = (): string => {
-  // When running on web, use localhost directly
-  if (Platform.OS === 'web') return 'http://localhost:8000';
-  // Android emulator maps 10.0.2.2 to host localhost
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
   if (Platform.OS === 'android') return 'http://10.0.2.2:8000';
-  // iOS simulator can use localhost
   return 'http://localhost:8000';
 };
 
-// You can override this with your deployed server URL
-export const API_BASE_URL = getBaseUrl();
+export const API_BASE_URL: string = getBaseUrl();
+
+// Never silently bake a dev secret into production builds.
+export const API_KEY: string =
+  process.env.EXPO_PUBLIC_API_KEY?.trim() || (__DEV__ ? 'dev-key-change-me' : '');
 
 // ── Types ────────────────────────────────────────────────────────────────
+
+export type InterventionTier = 'MONITOR' | 'CHALLENGE' | 'INTERVENE';
+
+export interface ContextAnalysis {
+  context_risk_score: number;
+  threat_level: 'SAFE' | 'SUSPICIOUS' | 'HIGH' | 'CRITICAL';
+  detected_categories: string[];
+  primary_threat: string;
+  recommended_advice: string[];
+  urgency_index: number;
+  coercion_score: number;
+  requires_immediate_alert: boolean;
+}
+
+export interface FusedAssessment {
+  overall_risk_score: number;
+  overall_risk_pct: number;
+  verdict: string;
+  risk_level: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  alert_title: string;
+  alert_message: string;
+  recommended_action: 'TERMINATE_CALL' | 'CHALLENGE_WITH_OTP' | 'WARN_USER' | 'ALLOW';
+  intervention_tier: InterventionTier;
+  evidence_chips: string[];
+  threat_reasons: string[];
+  user_guidance: string[];
+  should_alert_user: boolean;
+  is_cloned_voice: boolean;
+  is_social_engineering: boolean;
+}
 
 export interface DetectionResult {
   filename: string;
@@ -37,11 +67,13 @@ export interface DetectionResult {
   duration_s: number;
   is_ai: boolean;
   model_loaded: boolean;
+  context_analysis?: ContextAnalysis | null;
+  fused_assessment?: FusedAssessment | null;
 }
 
 export interface HistoryEntry {
-  id: number;
-  timestamp: string;
+  id: string;
+  timestamp: string | null;
   filename: string;
   verdict: string;
   confidence_pct: number;
@@ -71,7 +103,7 @@ export interface HealthResponse {
   uptime_s: number;
 }
 
-// ── API Error ────────────────────────────────────────────────────────────
+// ── Error helper ─────────────────────────────────────────────────────────
 
 export class ApiError extends Error {
   constructor(
@@ -83,7 +115,32 @@ export class ApiError extends Error {
   }
 }
 
-// ── Helper ───────────────────────────────────────────────────────────────
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs: number = 15_000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(408, `Request timed out reaching ${API_BASE_URL}.`);
+    }
+    throw new ApiError(0, `Cannot reach backend at ${API_BASE_URL}.`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (API_KEY) {
+    headers['X-API-Key'] = API_KEY;
+  }
+  return headers;
+}
 
 async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -92,42 +149,63 @@ async function handleResponse<T>(response: Response): Promise<T> {
       const body = await response.json();
       detail = body.detail || JSON.stringify(body);
     } catch {
-      // response body isn't JSON
+      // Non-JSON response body
     }
     throw new ApiError(response.status, detail);
   }
   return response.json() as Promise<T>;
 }
 
-// ── API Functions ────────────────────────────────────────────────────────
+// ── Mapping helpers ──────────────────────────────────────────────────────
 
-/**
- * Upload an audio file for AI voice detection.
- */
+export function mapRiskLevel(riskBand: string, isAi: boolean): DetectionResult['risk_level'] {
+  const upper = riskBand.toUpperCase();
+  if (upper.startsWith('HIGH RISK')) return 'high';
+  if (upper.startsWith('SUSPICIOUS')) return 'suspicious';
+  if (upper.startsWith('UNCERTAIN')) return 'uncertain';
+  if (upper.startsWith('LOW RISK')) return 'low';
+  return isAi ? 'high' : 'low';
+}
+
+export function mapEntryToTier(entry: HistoryEntry): InterventionTier {
+  const v = entry.verdict.toLowerCase();
+  if (v === 'synthetic_clone' || entry.confidence_pct >= 80) return 'INTERVENE';
+  if (v === 'suspicious' || entry.confidence_pct >= 40) return 'CHALLENGE';
+  return 'MONITOR';
+}
+
+export function tierLabel(tier: InterventionTier): string {
+  if (tier === 'INTERVENE') return 'Intervene';
+  if (tier === 'CHALLENGE') return 'Challenge';
+  return 'Monitor';
+}
+
+// ── Endpoints ────────────────────────────────────────────────────────────
+
 export async function detectAudio(
   fileUri: string,
   filename: string,
   mimeType: string = 'audio/wav',
+  transcript?: string,
 ): Promise<DetectionResult> {
   const formData = new FormData();
-
-  // React Native FormData expects this shape for file uploads
   formData.append('file', {
     uri: fileUri,
     name: filename,
     type: mimeType,
   } as any);
 
-  // Main endpoint: POST /analyze
-  const response = await fetch(`${API_BASE_URL}/analyze`, {
-    method: 'POST',
-    body: formData,
-    // Don't set Content-Type — fetch will add multipart boundary automatically
-  });
+  const trimmed = transcript?.trim();
+  if (trimmed) {
+    formData.append('transcript', trimmed);
+  }
 
-  // /analyze returns: verdict, risk_band, prob_ai, confidence, confidence_pct,
-  //                   duration_s, is_ai, model_loaded
-  // We normalise this into the DetectionResult shape expected by screens.
+  const response = await fetchWithTimeout(`${API_BASE_URL}/analyze`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: formData,
+  }, 30_000);
+
   const raw = await handleResponse<{
     verdict: string;
     risk_band: string;
@@ -138,15 +216,9 @@ export async function detectAudio(
     duration_s: number;
     is_ai: boolean;
     model_loaded: boolean;
+    context_analysis?: ContextAnalysis | null;
+    fused_assessment?: FusedAssessment | null;
   }>(response);
-
-  // Map verdict string to the shape DetectionResult screens expect
-  const riskLevelMap: Record<string, DetectionResult['risk_level']> = {
-    'HIGH RISK — very likely AI-generated': 'high',
-    'SUSPICIOUS — likely AI-generated': 'suspicious',
-    'UNCERTAIN — borderline': 'uncertain',
-    'LOW RISK — likely human': 'low',
-  };
 
   return {
     filename,
@@ -154,45 +226,74 @@ export async function detectAudio(
     probability: raw.prob_ai,
     confidence_pct: raw.confidence_pct,
     risk_band: raw.risk_band,
-    risk_level: riskLevelMap[raw.risk_band] ?? (raw.is_ai ? 'high' : 'low'),
+    risk_level: mapRiskLevel(raw.risk_band, raw.is_ai),
     duration_s: raw.duration_s,
     is_ai: raw.is_ai,
     model_loaded: raw.model_loaded,
+    context_analysis: raw.context_analysis ?? null,
+    fused_assessment: raw.fused_assessment ?? null,
   };
 }
 
-/**
- * Get detection history (paginated, newest first).
- */
+export async function analyzeContext(
+  transcript: string,
+  speaker: string = 'caller',
+  probAi: number = 0.0,
+): Promise<{
+  context_risk_score: number;
+  threat_level: ContextAnalysis['threat_level'];
+  detected_categories: string[];
+  primary_threat: string;
+  recommended_advice: string[];
+  urgency_index: number;
+  coercion_score: number;
+  requires_immediate_alert: boolean;
+  fused_assessment: FusedAssessment;
+}> {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/context/analyze`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ transcript, speaker, prob_ai: probAi }),
+  });
+  return handleResponse(response);
+}
+
+export async function sendCallerOtp(callerPhone: string): Promise<{ status: string }> {
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/otp/send`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ caller_phone: callerPhone }),
+  });
+  return handleResponse(response);
+}
+
 export async function getHistory(
   limit: number = 50,
   offset: number = 0,
 ): Promise<HistoryResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  const response = await fetch(`${API_BASE_URL}/api/history?${params}`);
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/history?${params}`, {
+    headers: authHeaders(),
+  });
   return handleResponse<HistoryResponse>(response);
 }
 
-/**
- * Get aggregate detection statistics.
- */
 export async function getStats(): Promise<{ stats: HistoryStats }> {
-  const response = await fetch(`${API_BASE_URL}/api/stats`);
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/stats`, {
+    headers: authHeaders(),
+  });
   return handleResponse<{ stats: HistoryStats }>(response);
 }
 
-/**
- * Clear all detection history.
- */
 export async function clearHistory(): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE_URL}/api/history`, { method: 'DELETE' });
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/history`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
   return handleResponse<{ message: string }>(response);
 }
 
-/**
- * Health check — verify the server and model are running.
- */
 export async function checkHealth(): Promise<HealthResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/health`);
+  const response = await fetchWithTimeout(`${API_BASE_URL}/api/health`, {}, 8_000);
   return handleResponse<HealthResponse>(response);
 }

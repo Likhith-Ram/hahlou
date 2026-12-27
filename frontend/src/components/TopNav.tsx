@@ -6,7 +6,7 @@ export function TopNav() {
       <div className="flex h-16 items-center px-6 gap-4">
         <div className="flex items-center gap-2 font-bold text-xl tracking-tight text-white">
           <ShieldCheck className="h-6 w-6 text-emerald-500" />
-          <span>VaniGuard</span>
+          <span>Hahlou</span>
         </div>
         
         <div className="flex-1" />

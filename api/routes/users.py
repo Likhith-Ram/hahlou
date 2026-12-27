@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from typing import List, Optional
 from uuid import UUID
-from typing import List
 
 from api.core.database import get_db
 from api.repositories.user_repository import UserRepository
@@ -13,6 +13,16 @@ from api.schemas import (
 )
 from api.security import require_api_key
 
+
+def _require_db(db: Optional[AsyncSession] = Depends(get_db)) -> AsyncSession:
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable",
+        )
+    return db
+
+
 # All routes in this router require API-key authentication.
 router = APIRouter(
     prefix="/api/users",
@@ -22,7 +32,7 @@ router = APIRouter(
 
 
 @router.post("/", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-async def create_user(user: UserCreate, db: AsyncSession = Depends(get_db)):
+async def create_user(user: UserCreate, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     existing = await repo.get_user_by_phone(user.phone_number)
     if existing:
@@ -32,14 +42,18 @@ async def create_user(user: UserCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/", response_model=List[UserRead])
-async def get_users(limit: int = 20, offset: int = 0, db: AsyncSession = Depends(get_db)):
+async def get_users(
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(_require_db),
+):
     repo = UserRepository(db)
     users = await repo.get_all_users(limit=limit, offset=offset)
     return users
 
 
 @router.get("/{user_id}", response_model=UserRead)
-async def get_user(user_id: UUID, db: AsyncSession = Depends(get_db)):
+async def get_user(user_id: UUID, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     user = await repo.get_user_by_id(user_id)
     if not user:
@@ -48,7 +62,7 @@ async def get_user(user_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(user_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_user(user_id: UUID, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     deleted = await repo.delete_user(user_id)
     if not deleted:
@@ -58,7 +72,7 @@ async def delete_user(user_id: UUID, db: AsyncSession = Depends(get_db)):
 # ── Trusted Contacts ──────────────────────────────────────────────────────────
 
 @router.post("/{user_id}/contacts", response_model=TrustedContactRead, status_code=status.HTTP_201_CREATED)
-async def add_trusted_contact(user_id: UUID, contact: TrustedContactCreate, db: AsyncSession = Depends(get_db)):
+async def add_trusted_contact(user_id: UUID, contact: TrustedContactCreate, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     new_contact = await repo.add_trusted_contact(
         user_id=user_id,
@@ -72,7 +86,7 @@ async def add_trusted_contact(user_id: UUID, contact: TrustedContactCreate, db: 
 
 
 @router.get("/{user_id}/contacts", response_model=List[TrustedContactRead])
-async def get_trusted_contacts(user_id: UUID, db: AsyncSession = Depends(get_db)):
+async def get_trusted_contacts(user_id: UUID, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     user = await repo.get_user_by_id(user_id)
     if not user:
@@ -81,7 +95,7 @@ async def get_trusted_contacts(user_id: UUID, db: AsyncSession = Depends(get_db)
 
 
 @router.delete("/contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_trusted_contact(contact_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_trusted_contact(contact_id: UUID, db: AsyncSession = Depends(_require_db)):
     repo = UserRepository(db)
     deleted = await repo.delete_trusted_contact(contact_id)
     if not deleted:

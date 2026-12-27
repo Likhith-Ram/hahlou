@@ -1,8 +1,5 @@
 /**
- * app/_layout.tsx — Root layout for the VaniGuard mobile app.
- *
- * Forces dark theme (matching the Streamlit dark-glass design),
- * loads fonts, and manages the splash screen.
+ * app/_layout.tsx — Root layout for the Hahlou mobile app (Stitch Editorial Dark).
  */
 
 import { useFonts } from 'expo-font';
@@ -12,30 +9,26 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import 'react-native-reanimated';
 
-import { surface, brand } from '@/constants/Colors';
+import { colors } from '@/constants/Colors';
 
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
+export { ErrorBoundary } from 'expo-router';
 
 export const unstable_settings = {
   initialRouteName: '(tabs)',
 };
 
-// Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
-// VaniGuard dark theme (overrides React Navigation's DarkTheme)
-const VaniGuardTheme = {
+const HahlouTheme = {
   ...DarkTheme,
   colors: {
     ...DarkTheme.colors,
-    primary: brand.primary,
-    background: surface.background,
-    card: surface.card,
-    border: surface.cardBorder,
-    text: '#E8E8F0',
+    primary: colors.primary,
+    background: colors.background,
+    card: colors.surface,
+    border: colors.outlineVariant,
+    text: colors.onSurface,
+    notification: colors.error,
   },
 };
 
@@ -59,7 +52,7 @@ export default function RootLayout() {
   }
 
   return (
-    <ThemeProvider value={VaniGuardTheme}>
+    <ThemeProvider value={HahlouTheme}>
       <StatusBar style="light" />
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

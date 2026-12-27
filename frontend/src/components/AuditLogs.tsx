@@ -10,7 +10,7 @@ import {
   ChevronDown,
   Filter,
 } from "lucide-react";
-import { API_BASE, API_KEY } from "@/lib/config";
+import { authHeaders, fetchWithFallback } from "@/lib/api";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type RawScan = {
@@ -82,7 +82,7 @@ function exportCsv(items: ScanItem[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `vaniguard-audit-${Date.now()}.csv`;
+  a.download = `hahlou-audit-${Date.now()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -125,8 +125,8 @@ export function AuditLogs() {
         if (verdictFilter !== "all") params.set("verdict", verdictFilter);
         if (langFilter !== "all") params.set("language", langFilter);
 
-        const headers: HeadersInit = API_KEY ? { "X-API-Key": API_KEY } : {};
-        const res = await fetch(`${API_BASE}/api/scans/history?${params}`, { headers, signal });
+        const headers: HeadersInit = authHeaders();
+        const res = await fetchWithFallback(`/api/scans/history?${params}`, { headers }, signal);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 

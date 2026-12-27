@@ -19,6 +19,7 @@ Manual thresholds (all inclusive lower bound):
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
 from src.config import THRESH_HIGH, THRESH_SUS, THRESH_UNCERTAIN
@@ -27,45 +28,34 @@ if TYPE_CHECKING:
     from src.metrics import CalibratedThresholds
 
 
+@dataclass(frozen=True)
+class RiskBand:
+    """Mapping from a minimum probability threshold to verdict metadata."""
+
+    min_prob: float
+    verdict: str
+    risk_band: str
+    risk_css: str
+
+
+_LOW_RISK_BAND = RiskBand(0.0, "Human", "LOW RISK — likely human speech", "risk-low")
+
+
 def classify(
     prob_ai: float,
     calibrated: Optional[CalibratedThresholds] = None,
 ) -> tuple[str, str, str]:
     """
     Classify an AI-probability score into a verdict, risk band, and CSS class.
-
-    Parameters
-    ----------
-    prob_ai : float
-        P(AI-generated) in [0.0, 1.0] as returned by ``run_inference``.
-    calibrated : CalibratedThresholds, optional
-        If provided, uses EER-calibrated thresholds instead of the
-        hard-coded defaults.  This reduces false alarms on real human
-        speech by placing thresholds at data-driven operating points.
-
-    Returns
-    -------
-    verdict : str
-        Human-readable verdict label (e.g. ``"AI-Generated"``).
-    risk_band : str
-        Full risk band description (e.g. ``"HIGH RISK — very likely AI-generated"``).
-    risk_css : str
-        CSS class name for styling (e.g. ``"risk-high"``).
     """
-    if calibrated is not None:
-        t_high = calibrated.high
-        t_sus = calibrated.suspicious
-        t_unc = calibrated.uncertain
-    else:
-        t_high = THRESH_HIGH
-        t_sus = THRESH_SUS
-        t_unc = THRESH_UNCERTAIN
+    t_high = calibrated.high if calibrated is not None else THRESH_HIGH
+    t_sus = calibrated.suspicious if calibrated is not None else THRESH_SUS
+    t_unc = calibrated.uncertain if calibrated is not None else THRESH_UNCERTAIN
 
-    if prob_ai >= t_high:
-        return "AI-Generated", "HIGH RISK — very likely AI-generated", "risk-high"
-    elif prob_ai >= t_sus:
-        return "AI-Generated", "SUSPICIOUS — possibly AI-generated", "risk-sus"
-    elif prob_ai >= t_unc:
-        return "UNCERTAIN", "UNCERTAIN — manual review advised", "risk-uncertain"
-    else:
-        return "Human", "LOW RISK — likely human speech", "risk-low"
+    bands = (
+        RiskBand(t_high, "AI-Generated", "HIGH RISK — very likely AI-generated", "risk-high"),
+        RiskBand(t_sus, "AI-Generated", "SUSPICIOUS — possibly AI-generated", "risk-sus"),
+        RiskBand(t_unc, "UNCERTAIN", "UNCERTAIN — manual review advised", "risk-uncertain"),
+    )
+    match = next((b for b in bands if prob_ai >= b.min_prob), _LOW_RISK_BAND)
+    return match.verdict, match.risk_band, match.risk_css

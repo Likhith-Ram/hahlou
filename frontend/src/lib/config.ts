@@ -1,5 +1,5 @@
 /**
- * lib/config.ts — Centralised environment configuration for VaniGuard frontend.
+ * lib/config.ts — Centralised environment configuration for Hahlou frontend.
  *
  * All API URLs are derived from a single NEXT_PUBLIC_API_BASE environment
  * variable. No component should hard-code "localhost:8000" or any other host.
@@ -14,34 +14,31 @@
  * Set NEXT_PUBLIC_API_BASE in your .env.local (or deployment env) to the
  * full origin of the backend, e.g.:
  *
- *   NEXT_PUBLIC_API_BASE=https://api.vaniguard.example.com
+ *   NEXT_PUBLIC_API_BASE=https://api.hahlou.example.com
  *
  * Defaults to http://localhost:8000 for local development only.
  */
-export const API_BASE: string =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
+const rawBase = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+// Normalize localhost to 127.0.0.1 to avoid Windows IPv6 (::1) ECONNREFUSED mismatch
+export const API_BASE: string = rawBase.replace("://localhost:", "://127.0.0.1:");
+
+/**
+ * Same-origin proxy base via Next.js rewrites — completely avoids CORS and IPv6 issues
+ */
+export const PROXY_API_BASE: string = "/backend-api";
 
 /**
  * Derive the WebSocket base URL from the HTTP base URL.
  *
  * http://...  →  ws://...
  * https://... →  wss://...
- *
- * This ensures production automatically uses WSS (encrypted) when the API
- * is served over HTTPS, without any manual changes.
  */
 export const WS_BASE: string = API_BASE.replace(/^http/, "ws");
 
 /**
  * The API key sent with every authenticated request.
- *
- * Set NEXT_PUBLIC_API_KEY in your environment.
- * For HTTP requests: sent as the X-API-Key header.
- * For WebSocket: sent as the first text message after connection opens.
- *
- * WARNING: NEXT_PUBLIC_* variables are embedded into the client bundle.
- * This is intentional — API keys protect the backend from anonymous abuse,
- * not from users who inspect the page source. For higher security, move
- * API calls to Next.js server-side routes that hold the key server-side.
+ * Only falls back to the local dev key outside production builds.
  */
-export const API_KEY: string = process.env.NEXT_PUBLIC_API_KEY ?? "";
+export const API_KEY: string =
+  process.env.NEXT_PUBLIC_API_KEY ||
+  (process.env.NODE_ENV !== "production" ? "dev-key-change-me" : "");

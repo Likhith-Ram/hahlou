@@ -13,11 +13,13 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+
 export const metadata: Metadata = {
-  metadataBase: new URL("https://vaniguard-o3g9gcuwexus9ucjquajhc.streamlit.app"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "VaniGuard — AI Voice Cloning Defense",
-    template: "%s | VaniGuard",
+    default: "Hahlou — AI Voice Cloning Defense",
+    template: "%s | Hahlou",
   },
   description:
     "Real-time AI-generated voice detection for Hindi, Tamil, and Telugu. Powered by MobileNetV2 and Log-Mel Spectrograms.",
@@ -25,24 +27,24 @@ export const metadata: Metadata = {
     "AI voice detection",
     "voice cloning",
     "deepfake audio",
-    "VaniGuard",
+    "Hahlou",
     "speech authentication",
     "Hindi Tamil Telugu",
   ],
-  authors: [{ name: "VaniGuard Team" }],
+  authors: [{ name: "Hahlou Team" }],
   robots: { index: true, follow: true },
   openGraph: {
     type: "website",
-    url: "https://vaniguard-o3g9gcuwexus9ucjquajhc.streamlit.app",
-    siteName: "VaniGuard",
-    title: "VaniGuard — AI Voice Cloning Defense",
+    url: SITE_URL,
+    siteName: "Hahlou",
+    title: "Hahlou — AI Voice Cloning Defense",
     description:
       "Real-time AI-generated voice detection. Upload audio to instantly detect cloned or synthetic voices.",
-    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "VaniGuard Dashboard" }],
+    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "Hahlou Dashboard" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "VaniGuard — AI Voice Cloning Defense",
+    title: "Hahlou — AI Voice Cloning Defense",
     description: "Real-time AI-generated voice detection for South Asian languages.",
     images: ["/og-image.png"],
   },
@@ -53,6 +55,7 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // UI copy is English; wrap non-Latin user snippets with element-level lang attributes.
   return (
     <html lang="en" className="dark">
       <body

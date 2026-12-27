@@ -1,21 +1,21 @@
 {
   "expo": {
-    "name": "VaniGuard",
-    "slug": "vaniguard",
+    "name": "Hahlou",
+    "slug": "hahlou",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "vaniguard",
+    "scheme": "hahlou",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "VaniGuard needs microphone access to record audio for AI voice detection."
+        "NSMicrophoneUsageDescription": "Hahlou needs microphone access to record audio for AI voice detection."
       }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0F0D1A",
+        "backgroundColor": "#0F1412",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -37,7 +37,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0F0D1A"
+          "backgroundColor": "#0F1412"
         }
       ]
     ],

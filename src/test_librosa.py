@@ -1,5 +1,5 @@
 """
-test_librosa.py -- Unit tests for librosa feature extraction used in VaniGuard.
+test_librosa.py -- Unit tests for librosa feature extraction used in Hahlou.
 
 Tests cover:
   - melspectrogram output shape, dtype, and value range

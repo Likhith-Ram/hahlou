@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = "https://vaniguard-o3g9gcuwexus9ucjquajhc.streamlit.app";
+  const base = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
   const now = new Date("2026-09-27");
   return [
     { url: `${base}/`, lastModified: now, changeFrequency: "weekly", priority: 1.0 },

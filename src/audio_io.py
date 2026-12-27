@@ -2,8 +2,8 @@
 src/audio_io.py — Audio decoding: bytes → float32 PCM numpy array.
 
 Zero Streamlit imports. Strategy:
-  A (preferred) : miniaudio — native C decoder, handles MP3/WAV/FLAC/OGG/M4A.
-  B (fallback)  : soundfile + librosa.resample — WAV/FLAC/OGG only.
+  A (preferred) : miniaudio — native C decoder, handles MP3/WAV/FLAC/OGG.
+  B (fallback)  : soundfile + librosa.resample — WAV/FLAC/OGG/Opus/MP3 (libsndfile >= 1.2).
 """
 
 import io
@@ -62,19 +62,24 @@ def _decode_audio_bytes(audio_bytes: bytes, ext: str) -> np.ndarray:
         except Exception as exc:
             raise RuntimeError(f"Decode error: {exc}") from exc
     else:
-        # Strategy B — soundfile fallback (WAV/FLAC/OGG only)
-        if ext in ("mp3", "m4a"):
+        # Strategy B — soundfile fallback (WAV/FLAC/OGG/Opus, plus MP3 on libsndfile >= 1.2)
+        if ext in ("m4a", "aac", "webm", "weba"):
             raise RuntimeError(
-                f"Cannot decode {ext.upper()} files — miniaudio is not installed. "
-                "Please upload a WAV or FLAC file, or run: pip install miniaudio"
+                f"Cannot decode {ext.upper()} files without ffmpeg/AAC support. "
+                "Please convert to WAV, FLAC, OGG, or MP3."
             )
         try:
             data, native_sr = sf.read(
                 io.BytesIO(audio_bytes), dtype="float32", always_2d=False
             )
         except Exception as exc:
+            hint = (
+                " Install miniaudio (pip install miniaudio) or upload WAV/FLAC."
+                if ext == "mp3"
+                else ""
+            )
             raise RuntimeError(
-                f"soundfile could not decode the {ext.upper()} file: {exc}"
+                f"soundfile could not decode the {ext.upper()} file: {exc}.{hint}"
             ) from exc
         if data.ndim > 1:
             data = data.mean(axis=1)  # stereo → mono

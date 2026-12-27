@@ -1,11 +1,13 @@
 /**
- * app/(tabs)/history.tsx — Detection History screen.
+ * app/(tabs)/history.tsx — Call audit log matching Stitch History.html.
  *
- * Shows a paginated list of past detections fetched from the API,
- * with aggregate stats and a clear-all option.
+ * Text-only filter tabs (All / Intervene / Challenge / Monitor), hairline-divided
+ * two-line rows backed by GET /api/history, pull-to-refresh, and authenticated
+ * DELETE /api/history.
  */
 
-import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,39 +18,65 @@ import {
   Text,
   View,
 } from 'react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
-import { useFocusEffect } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { MetricCard } from '@/components/MetricCard';
-import { brand, radius, risk, spacing, surface, text as textColors } from '@/constants/Colors';
+import { EditorialHeader } from '@/components/EditorialChrome';
+import { colors, spacing, typography } from '@/constants/Colors';
 import {
+  ApiError,
   clearHistory,
   getHistory,
-  getStats,
+  mapEntryToTier,
+  tierLabel,
   type HistoryEntry,
-  type HistoryStats,
+  type InterventionTier,
 } from '@/services/api';
+
+type FilterKey = 'ALL' | InterventionTier;
+
+const FILTER_TABS: Array<{ key: FilterKey; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'INTERVENE', label: 'Intervene' },
+  { key: 'CHALLENGE', label: 'Challenge' },
+  { key: 'MONITOR', label: 'Monitor' },
+];
+
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return 'Unknown time';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function tierScoreColor(tier: InterventionTier): string {
+  if (tier === 'INTERVENE') return colors.tertiary;
+  if (tier === 'CHALLENGE') return colors.secondary;
+  return colors.primary;
+}
 
 export default function HistoryScreen() {
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
-  const [stats, setStats] = useState<HistoryStats | null>(null);
-  const [total, setTotal] = useState(0);
+  const [filter, setFilter] = useState<FilterKey>('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const loadHistory = useCallback(async () => {
     try {
+      const data = await getHistory(100, 0);
+      setEntries(data.entries);
       setError(null);
-      const [historyRes, statsRes] = await Promise.all([
-        getHistory(100),
-        getStats(),
-      ]);
-      setEntries(historyRes.entries);
-      setTotal(historyRes.total);
-      setStats(statsRes.stats);
     } catch (err: any) {
-      setError(err.detail || err.message || 'Failed to load history');
+      setError(
+        err instanceof ApiError
+          ? err.detail
+          : 'Could not load history from the Hahlou backend.',
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -57,40 +85,33 @@ export default function HistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
-      fetchData();
-    }, [fetchData]),
+      loadHistory();
+    }, [loadHistory]),
   );
 
-  const onRefresh = () => {
+  const onRefresh = useCallback(() => {
     setRefreshing(true);
-    fetchData();
-  };
+    loadHistory();
+  }, [loadHistory]);
 
   const handleClear = () => {
     Alert.alert(
-      'Clear History',
-      'This will permanently delete all detection records. Continue?',
+      'Clear call audit log',
+      'This deletes all stored scan records on the server.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear',
+          text: 'Clear log',
           style: 'destructive',
           onPress: async () => {
             try {
               await clearHistory();
               setEntries([]);
-              setTotal(0);
-              setStats({
-                total: 0,
-                ai_detected: 0,
-                human_detected: 0,
-                uncertain: 0,
-                ai_detection_rate: 0,
-                avg_confidence: 0,
-              });
+              setError(null);
             } catch (err: any) {
-              Alert.alert('Error', err.detail || err.message || 'Failed to clear history');
+              setError(
+                err instanceof ApiError ? err.detail : 'Failed to clear log.',
+              );
             }
           },
         },
@@ -98,214 +119,209 @@ export default function HistoryScreen() {
     );
   };
 
-  const getVerdictColor = (verdict: string) => {
-    if (verdict.includes('AI')) return risk.high.text;
-    if (verdict === 'UNCERTAIN') return risk.uncertain.text;
-    return risk.low.text;
-  };
-
-  const getRiskTheme = (riskBand: string) => {
-    if (riskBand.includes('HIGH')) return risk.high;
-    if (riskBand.includes('SUSPICIOUS')) return risk.suspicious;
-    if (riskBand.includes('UNCERTAIN')) return risk.uncertain;
-    return risk.low;
-  };
-
-  const renderEntry = useCallback(({ item, index }: { item: HistoryEntry; index: number }) => {
-    const riskTheme = getRiskTheme(item.risk_band);
-    return (
-      <Animated.View
-        entering={FadeInUp.delay(index * 30).duration(400)}
-        style={styles.entry}
-      >
-        <View style={styles.entryHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.entryFilename} numberOfLines={1}>
-              {item.filename}
-            </Text>
-            <Text style={styles.entryTimestamp}>{item.timestamp}</Text>
-          </View>
-          <Text style={[styles.entryVerdict, { color: getVerdictColor(item.verdict) }]}>
-            {item.verdict}
-          </Text>
-        </View>
-        <View style={styles.entryFooter}>
-          <View style={[styles.riskPill, { backgroundColor: riskTheme.bg, borderColor: riskTheme.border }]}>
-            <Text style={[styles.riskPillText, { color: riskTheme.text }]}>
-              {item.risk_band.split('—')[0].trim()}
-            </Text>
-          </View>
-          <Text style={styles.entryConf}>
-            {item.confidence_pct.toFixed(1)}% confidence
-          </Text>
-        </View>
-      </Animated.View>
-    );
-  }, []);
-
-  if (loading && !refreshing) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={brand.primary} />
-      </View>
-    );
-  }
+  const filtered = useMemo(() => {
+    if (filter === 'ALL') return entries;
+    return entries.filter((item) => mapEntryToTier(item) === filter);
+  }, [entries, filter]);
 
   return (
-    <View style={styles.container}>
-      {/* Stats */}
-      {stats && (
-        <View style={styles.statsSection}>
-          <View style={styles.metricsRow}>
-            <MetricCard label="Total" value={stats.total} delay={0} />
-            <MetricCard label="AI" value={stats.ai_detected} delay={100} />
-            <MetricCard label="Human" value={stats.human_detected} delay={200} />
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <EditorialHeader />
+      <View style={styles.container}>
+        <View style={styles.titleRow}>
+          <Text style={styles.headline}>Call audit log</Text>
+          {entries.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear call audit log"
+              onPress={handleClear}
+            >
+              <Text style={styles.clearLink}>Clear log</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* Text-only Filter Tabs */}
+        <View style={styles.tabsRow} accessibilityRole="tablist">
+          {FILTER_TABS.map((tab) => {
+            const active = filter === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => setFilter(tab.key)}
+                style={[styles.tabItem, active && styles.tabItemActive]}
+              >
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {loading ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={colors.primary} />
           </View>
-        </View>
-      )}
-
-      {/* Error */}
-      {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>⚠️ {error}</Text>
-        </View>
-      )}
-
-      {/* Clear button */}
-      {entries.length > 0 && (
-        <View style={styles.clearRow}>
-          <Text style={styles.totalText}>{total} record(s)</Text>
-          <Pressable
-            style={({ pressed }) => [styles.clearBtn, pressed && { opacity: 0.7 }]}
-            onPress={handleClear}
-          >
-            <Text style={styles.clearBtnText}>🗑️ Clear All</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {/* List */}
-      {entries.length === 0 ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyIcon}>📋</Text>
-          <Text style={styles.emptyText}>No history yet</Text>
-          <Text style={styles.emptyHint}>Analyze some audio files to see results here</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={entries}
-          renderItem={renderEntry}
-          keyExtractor={item => String(item.id)}
-          contentContainerStyle={{ paddingHorizontal: spacing.md, paddingBottom: spacing.xl }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={brand.primary}
-              colors={[brand.primary]}
-            />
-          }
-        />
-      )}
-    </View>
+        ) : error ? (
+          <View style={styles.centered}>
+            <Text style={styles.errorText}>{error}</Text>
+            <Pressable onPress={onRefresh} style={styles.retryBtn}>
+              <Text style={styles.retryText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item.id}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+              />
+            }
+            contentContainerStyle={filtered.length === 0 ? styles.emptyContainer : undefined}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>
+                {entries.length === 0
+                  ? 'No scans recorded yet. Analyze an audio file to populate this log.'
+                  : `No ${filter.toLowerCase()} entries recorded.`}
+              </Text>
+            }
+            renderItem={({ item }) => {
+              const tier = mapEntryToTier(item);
+              const score = Math.round(item.confidence_pct);
+              return (
+                <View style={styles.row}>
+                  <View style={styles.rowLeft}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {item.filename}
+                    </Text>
+                    <Text style={styles.rowSubtitle} numberOfLines={1}>
+                      {formatTimestamp(item.timestamp)} · {tierLabel(tier)}
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.rowScore,
+                      { color: tierScoreColor(tier) },
+                    ]}
+                  >
+                    {String(score).padStart(2, '0')}
+                  </Text>
+                </View>
+              );
+            }}
+          />
+        )}
+      </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: surface.background },
-  centered: {
+  safeArea: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: surface.background,
+    backgroundColor: colors.background,
   },
-
-  // Stats
-  statsSection: { padding: spacing.md, paddingBottom: spacing.xs },
-  metricsRow: { flexDirection: 'row', gap: spacing.sm },
-
-  // Clear
-  clearRow: {
+  container: {
+    flex: 1,
+    paddingHorizontal: spacing.pageX,
+    paddingTop: spacing.xl,
+  },
+  titleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    alignItems: 'baseline',
+    marginBottom: spacing.lg,
   },
-  totalText: { color: textColors.muted, fontSize: 13 },
-  clearBtn: {
-    backgroundColor: '#7F1D1D',
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
+  headline: {
+    ...typography.headlineLg,
+    color: colors.onSurface,
   },
-  clearBtnText: { color: '#FCA5A5', fontSize: 12, fontWeight: '600' },
-
-  // Entries
-  entry: {
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: surface.cardBorder,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+  clearLink: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
   },
-  entryHeader: {
+  tabsRow: {
+    flexDirection: 'row',
+    gap: spacing.xl,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.outlineVariant,
+  },
+  tabItem: {
+    paddingBottom: spacing.md,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: {
+    borderBottomColor: colors.primary,
+  },
+  tabLabel: {
+    ...typography.labelLg,
+    color: colors.onSurfaceVariant,
+  },
+  tabLabelActive: {
+    color: colors.onSurface,
+  },
+  row: {
+    paddingVertical: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.outlineVariant,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: spacing.sm,
+    gap: spacing.md,
   },
-  entryFilename: {
-    color: textColors.primary,
-    fontSize: 14,
-    fontWeight: '600',
-    maxWidth: 200,
-  },
-  entryTimestamp: {
-    color: textColors.muted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  entryVerdict: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  entryFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  riskPill: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 2,
-  },
-  riskPillText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
-  entryConf: { color: textColors.secondary, fontSize: 12 },
-
-  // Empty
-  empty: {
+  rowLeft: {
     flex: 1,
-    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  rowTitle: {
+    ...typography.titleMd,
+    color: colors.onSurface,
+  },
+  rowSubtitle: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
+  },
+  rowScore: {
+    ...typography.monoMd,
+    fontVariant: ['tabular-nums'],
+  },
+  centered: {
+    flex: 1,
     alignItems: 'center',
-    padding: spacing.xl,
+    justifyContent: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.xxl,
   },
-  emptyIcon: { fontSize: 48, marginBottom: spacing.md },
-  emptyText: { color: textColors.primary, fontSize: 18, fontWeight: '600' },
-  emptyHint: { color: textColors.muted, fontSize: 14, marginTop: spacing.xs },
-
-  // Error
-  errorBanner: {
-    backgroundColor: '#431407',
-    borderRadius: radius.sm,
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
+  emptyText: {
+    ...typography.bodyMd,
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  errorText: {
+    ...typography.bodyMd,
+    color: colors.error,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
     borderWidth: 1,
-    borderColor: '#F97316',
-    padding: spacing.md,
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
+    borderColor: colors.outlineVariant,
+    borderRadius: 4,
   },
-  errorText: { color: '#FDBA74', fontSize: 13, textAlign: 'center' },
+  retryText: {
+    ...typography.labelMd,
+    color: colors.onSurface,
+  },
 });

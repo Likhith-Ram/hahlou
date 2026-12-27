@@ -14,7 +14,7 @@ export default function NotFound() {
       </p>
       <Link
         href="/"
-        aria-label="Go back to the VaniGuard dashboard"
+        aria-label="Go back to the Hahlou dashboard"
         className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold hover:bg-emerald-500/20 transition-colors"
       >
         ← Back to Dashboard

@@ -1,3 +1,3 @@
 """
-api/__init__.py — VaniGuard API package marker.
+api/__init__.py — Hahlou API package marker.
 """

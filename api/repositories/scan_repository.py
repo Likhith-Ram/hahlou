@@ -112,7 +112,7 @@ class ScanRepository:
                 # Include rows that are strictly older, OR same timestamp
                 # but with a larger ID (tie-break for rows inserted in the
                 # same second).
-                from datetime import datetime, timezone
+                from datetime import datetime
                 cursor_time = datetime.fromisoformat(scanned_at_str)
                 from uuid import UUID
                 cursor_id = UUID(id_str)

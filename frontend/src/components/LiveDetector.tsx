@@ -1,16 +1,15 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Mic, Upload, Download, ShieldAlert, Shield,
   PhoneCall, X, CheckCircle, RefreshCw, User,
 } from "lucide-react";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { RiskGauge } from "./RiskGauge";
-import { analyzeAudio, type DetectionResult } from "@/lib/api";
+import { analyzeAudio, authHeaders, fetchWithFallback, type DetectionResult } from "@/lib/api";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAudioStream } from "@/hooks/useAudioStream";
-import { API_BASE, API_KEY } from "@/lib/config";
 
 // ── OTP Modal ────────────────────────────────────────────────────────────────
 function OtpModal({ onClose }: { onClose: () => void }) {
@@ -20,24 +19,36 @@ function OtpModal({ onClose }: { onClose: () => void }) {
   
   // Dummy caller phone for demo
   const callerPhone = "+91 9999999999";
+  const sentOnMountRef = useRef(false);
 
   const sendOtp = useCallback(async () => {
     setPhase("sending");
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/otp/send`, {
+      const headers: Record<string, string> = {
+        ...authHeaders(),
+        "Content-Type": "application/json",
+      };
+      const res = await fetchWithFallback("/api/otp/send", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ caller_phone: callerPhone })
       });
-      if (!res.ok) throw new Error("Failed to send OTP");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? `Failed to send OTP (${res.status}).`);
+      }
       setPhase("waiting");
     } catch (err) {
-      setError("Failed to dispatch OTP to caller.");
+      setError(err instanceof Error ? err.message : "Failed to dispatch OTP to caller.");
+      setPhase("waiting");
     }
   }, []);
 
   useEffect(() => {
+    // Guard against React 19 StrictMode double-invoke hitting the 30s OTP cooldown.
+    if (sentOnMountRef.current) return;
+    sentOnMountRef.current = true;
     sendOtp();
   }, [sendOtp]);
 
@@ -46,16 +57,23 @@ function OtpModal({ onClose }: { onClose: () => void }) {
     setPhase("verifying");
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/otp/verify`, {
+      const headers: Record<string, string> = {
+        ...authHeaders(),
+        "Content-Type": "application/json",
+      };
+      const res = await fetchWithFallback("/api/otp/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ caller_phone: callerPhone, code: otpInput })
       });
-      if (!res.ok) throw new Error("Invalid code");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "Invalid or expired OTP");
+      }
       setPhase("verified");
       setTimeout(onClose, 2200);
     } catch (err) {
-      setError("Invalid or expired OTP");
+      setError(err instanceof Error ? err.message : "Invalid or expired OTP");
       setPhase("waiting");
       setOtpInput("");
     }
@@ -168,13 +186,13 @@ function TrustedCirclePanel({ onClose }: { onClose: () => void }) {
     const load = async () => {
       if (cachedContacts) return;
       // Auth headers required now that all /api/users/* endpoints are protected.
-      const headers: HeadersInit = API_KEY ? { "X-API-Key": API_KEY } : {};
+      const headers: HeadersInit = authHeaders();
       try {
-        const usersRes = await fetch(`${API_BASE}/api/users/?limit=1`, { headers });
+        const usersRes = await fetchWithFallback("/api/users/?limit=1", { headers });
         if (!usersRes.ok) throw new Error();
         const users = await usersRes.json();
         if (users.length > 0) {
-          const contactsRes = await fetch(`${API_BASE}/api/users/${users[0].id}/contacts`, { headers });
+          const contactsRes = await fetchWithFallback(`/api/users/${users[0].id}/contacts`, { headers });
           if (!contactsRes.ok) throw new Error();
           const data: Contact[] = await contactsRes.json();
           cachedContacts = data.length > 0 ? data : DEMO_CONTACTS;
@@ -274,7 +292,7 @@ function TrustedCirclePanel({ onClose }: { onClose: () => void }) {
 // ── Forensic Packet Download ──────────────────────────────────────────────────
 function downloadForensicPacket(result: DetectionResult) {
   const packet = {
-    report_type: "VaniGuard Forensic Packet",
+    report_type: "Hahlou Forensic Packet",
     generated_at: new Date().toISOString(),
     schema_version: "1.0",
     detection: {
@@ -291,7 +309,7 @@ function downloadForensicPacket(result: DetectionResult) {
     },
     metadata: {
       model: "MobileNetV2 (ONNX)",
-      server: "VaniGuard API v1.0.0",
+      server: "Hahlou API v1.0.0",
       timestamp_unix: Date.now(),
     },
   };
@@ -299,7 +317,7 @@ function downloadForensicPacket(result: DetectionResult) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `vaniguard-forensic-${Date.now()}.json`;
+  a.download = `hahlou-forensic-${Date.now()}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -1,5 +1,8 @@
 # VaniGuard — Full-Stack Architecture Audit
 
+> [!WARNING]
+> **Historical snapshot (October 2026, prior to Hahlou rename).** Many critical/high items listed below have since been fixed (CORS restriction, env-based DB credentials, API-key auth, executor offload, upload/WS caps, `useMemo`, `AbortController`, `aria-label`, DB indexes, single `get_db()` commit, `model_error` sanitization, `AudioWorkletNode`, reconnect backoff, silent `GainNode`, and pre-allocated streaming buffer). Treat this file as historical context, not the live issue list.
+
 > **Scope:** Backend (FastAPI + SQLAlchemy + ONNX), ML pipeline (librosa + NumPy), Frontend (Next.js 16 + React 19 + Recharts + Framer Motion), WebSocket streaming, Database models, Docker.
 > **Severity:** 🔴 Critical · 🟠 High · 🟡 Medium · 🟢 Low
 

@@ -11,12 +11,15 @@ between test setup and global state.
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any, Optional
 
 import numpy as np
 
 from src.config import MODEL_PATH
+
+_log = logging.getLogger(__name__)
 
 
 def load_model(
@@ -45,7 +48,10 @@ def load_model(
     if not os.path.exists(model_path):
         return None, f"Model file not found: {model_path}"
     try:
-        sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        preferred = ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]
+        available = set(ort.get_available_providers())
+        providers = [p for p in preferred if p in available] or ["CPUExecutionProvider"]
+        sess = ort.InferenceSession(model_path, providers=providers)
         _ = sess.get_inputs()[0].name   # validate graph is readable
         return sess, None
     except Exception as exc:
@@ -103,7 +109,8 @@ def run_inference(session: Any, mel_tensor: np.ndarray) -> float:
         P(AI-generated) in [0.0, 1.0].
     """
     if session is None:
-        # Model unavailable — random fallback (clearly disclosed in UI)
+        # Model unavailable — random fallback (logged loudly so it is never silent)
+        _log.warning("ONNX session is None — returning random fallback prediction.")
         return float(np.random.uniform(0.0, 1.0))
 
     input_name: str = session.get_inputs()[0].name
@@ -112,4 +119,7 @@ def run_inference(session: Any, mel_tensor: np.ndarray) -> float:
     raw = output[0]
     # Handle output shapes: (1,1), (1,), or scalar-like
     prob: float = float(np.asarray(raw).flatten()[0])
-    return max(0.0, min(1.0, prob))   # clamp to [0, 1]
+    if not np.isfinite(prob):
+        _log.warning("ONNX model returned non-finite output (%r); defaulting to 0.5.", prob)
+        return 0.5
+    return max(0.0, min(1.0, prob))   # clamp to [0, 1]

@@ -1,5 +1,5 @@
 """
-api/schemas.py — Pydantic request/response models for the VaniGuard API.
+api/schemas.py — Pydantic request/response models for the Hahlou API.
 
 All API contracts are defined here as a single source of truth.
 """
@@ -10,14 +10,14 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ── Detection ──────────────────────────────────────────────────────────────
 
 
 class DetectionResult(BaseModel):
-    """Response payload for POST /api/detect."""
+    """Response payload for POST /analyze."""
 
     filename: str = Field(..., description="Original uploaded file name")
     verdict: str = Field(
@@ -127,8 +127,7 @@ class TrustedContactRead(TrustedContactBase):
     id: UUID
     user_id: UUID
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserBase(BaseModel):
@@ -145,5 +144,4 @@ class UserRead(UserBase):
     created_at: datetime
     contacts: list[TrustedContactRead] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

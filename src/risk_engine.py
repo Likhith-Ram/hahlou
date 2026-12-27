@@ -74,6 +74,18 @@ class RiskState:
     consecutive_red: int
     window_count: int
 
+    @property
+    def intervention_tier(self) -> str:
+        """Map internal state to Action-Driven Intervention Tier."""
+        return _LEVEL_TO_TIER[self.level]
+
+
+_LEVEL_TO_TIER = {
+    RiskLevel.GREEN: "MONITOR",
+    RiskLevel.AMBER: "CHALLENGE",
+    RiskLevel.RED: "INTERVENE",
+}
+
 
 # ── Escalation thresholds ─────────────────────────────────────────────────
 _AMBER_THRESHOLD: float = config.EER_THRESHOLD

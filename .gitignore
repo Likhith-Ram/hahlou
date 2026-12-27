@@ -7,6 +7,12 @@ venv/
 # Data
 data/
 *.csv
+eval_audio/
+eval_audio_val/
+eval_audio_stress/
+eval_results/*.json
+!eval_results/val_mode_selection.json
+scratch/
 
 # Models (only check in the distributed .onnx file explicitly)
 models/*.h5

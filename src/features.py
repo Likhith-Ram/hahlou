@@ -11,6 +11,13 @@ Stage 3  trim / zero-pad to DURATION seconds
 Stage 4  Log-Mel Spectrogram  (N_MELS bands, N_FFT, HOP_LENGTH)
 Stage 5  min-max normalise to [0, 1]
 Stage 6  reshape → (1, N_MELS, T, 1) float32 for ONNX
+
+MED-07 fix
+----------
+Stages 4–6 were previously copy-pasted verbatim between ``preprocess_audio``
+and ``preprocess_audio_array``.  They are now shared via the private
+``_mel_to_tensor()`` helper so that any future hyperparameter tweak
+(n_fft, n_mels, hop_length, normalisation method) is a single-site change.
 """
 
 import numpy as np
@@ -21,6 +28,61 @@ from src.config import (
     SAMPLE_RATE, DURATION, N_MELS, N_FFT, HOP_LENGTH, MIN_DURATION
 )
 
+
+# ── Private helpers ────────────────────────────────────────────────────────
+
+def _pad_or_trim(y: np.ndarray, target_len: int) -> np.ndarray:
+    """Ensure 1-D float32 PCM has exact length ``target_len``."""
+    y = np.asarray(y, dtype=np.float32)
+    if len(y) > target_len:
+        return y[:target_len]
+    if len(y) < target_len:
+        return np.pad(y, (0, target_len - len(y)))
+    return y
+
+
+def _mel_to_tensor(
+    y: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Shared stages 4–6: Log-Mel Spectrogram → min-max normalise → ONNX tensor.
+
+    This private helper is the single source of truth for the mel pipeline so
+    that :func:`preprocess_audio` and :func:`preprocess_audio_array` cannot
+    drift out of sync (MED-07).
+
+    Parameters
+    ----------
+    y : np.ndarray
+        1-D float32 PCM, already trimmed/padded to the desired length.
+
+    Returns
+    -------
+    mel_norm   : np.ndarray  shape (N_MELS, T)          — for display
+    mel_tensor : np.ndarray  shape (1, N_MELS, T, 1) float32 — for ONNX
+    """
+    # Stage 4 — Log-Mel Spectrogram
+    if not np.all(np.isfinite(y)):
+        raise ValueError("Audio contains non-finite samples (NaN or Inf).")
+    mel: np.ndarray = librosa.feature.melspectrogram(
+        y=y, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS
+    )
+    mel_db: np.ndarray = librosa.power_to_db(mel, ref=np.max)
+
+    # Stage 5 — min-max normalise to [0, 1]
+    lo: float = float(mel_db.min())
+    hi: float = float(mel_db.max())
+    mel_norm: np.ndarray = (mel_db - lo) / (hi - lo) if hi > lo else (mel_db - lo)
+
+    # Stage 6 — reshape for ONNX: (N_MELS, T) → (1, N_MELS, T, 1)
+    mel_tensor: np.ndarray = mel_norm.reshape(
+        1, N_MELS, mel_norm.shape[1], 1
+    ).astype(np.float32)
+
+    return mel_norm, mel_tensor
+
+
+# ── Public API ────────────────────────────────────────────────────────────
 
 def preprocess_audio(
     audio_bytes: bytes, ext: str
@@ -58,28 +120,10 @@ def preprocess_audio(
         )
 
     # Stage 3 — trim / zero-pad
-    target_len: int = int(SAMPLE_RATE * DURATION)
-    if len(y) > target_len:
-        y = y[:target_len]
-    else:
-        y = np.pad(y, (0, target_len - len(y)))
+    y = _pad_or_trim(y, int(SAMPLE_RATE * DURATION))
 
-    # Stage 4 — Log-Mel Spectrogram
-    mel: np.ndarray = librosa.feature.melspectrogram(
-        y=y, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS
-    )
-    mel_db: np.ndarray = librosa.power_to_db(mel, ref=np.max)
-
-    # Stage 5 — min-max normalise to [0, 1]
-    lo: float = float(mel_db.min())
-    hi: float = float(mel_db.max())
-    mel_norm: np.ndarray = (mel_db - lo) / (hi - lo) if hi > lo else (mel_db - lo)
-
-    # Stage 6 — reshape for ONNX: (N_MELS, T) → (1, N_MELS, T, 1)
-    mel_tensor: np.ndarray = mel_norm.reshape(
-        1, N_MELS, mel_norm.shape[1], 1
-    ).astype(np.float32)
-
+    # Stages 4–6 — Log-Mel → normalise → reshape (shared helper, see MED-07)
+    mel_norm, mel_tensor = _mel_to_tensor(y)
     return mel_norm, mel_tensor, duration_s
 
 
@@ -110,26 +154,8 @@ def preprocess_audio_array(
     duration_s: float = len(y) / SAMPLE_RATE
 
     # Trim / zero-pad
-    target_len: int = int(SAMPLE_RATE * target_duration)
-    if len(y) > target_len:
-        y = y[:target_len]
-    else:
-        y = np.pad(y, (0, max(0, target_len - len(y))))
+    y = _pad_or_trim(y, int(SAMPLE_RATE * target_duration))
 
-    # Log-Mel Spectrogram
-    mel: np.ndarray = librosa.feature.melspectrogram(
-        y=y, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS
-    )
-    mel_db: np.ndarray = librosa.power_to_db(mel, ref=np.max)
-
-    # Min-max normalise to [0, 1]
-    lo: float = float(mel_db.min())
-    hi: float = float(mel_db.max())
-    mel_norm: np.ndarray = (mel_db - lo) / (hi - lo) if hi > lo else (mel_db - lo)
-
-    # Reshape for ONNX: (N_MELS, T) → (1, N_MELS, T, 1)
-    mel_tensor: np.ndarray = mel_norm.reshape(
-        1, N_MELS, mel_norm.shape[1], 1
-    ).astype(np.float32)
-
+    # Stages 4–6 — Log-Mel → normalise → reshape (shared helper, see MED-07)
+    mel_norm, mel_tensor = _mel_to_tensor(y)
     return mel_norm, mel_tensor, duration_s

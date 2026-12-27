@@ -1,5 +1,5 @@
 """
-test_script.py — End-to-end smoke test for the VaniGuard pipeline.
+test_script.py — End-to-end smoke test for the Hahlou pipeline.
 
 Unlike test_pipeline.py (formal unittest suite), this script is designed
 to be run directly from the terminal.  It exercises every pipeline stage
@@ -96,7 +96,7 @@ def check(name: str, fn, verbose: bool = False) -> None:
 
 def run_all(verbose: bool = False) -> int:
     print()
-    print(f"{BOLD}{CYAN}VaniGuard — End-to-End Smoke Test{RESET}")
+    print(f"{BOLD}{CYAN}Hahlou — End-to-End Smoke Test{RESET}")
     print("=" * 65)
 
     SR = SAMPLE_RATE
@@ -121,11 +121,11 @@ def run_all(verbose: bool = False) -> int:
     from src.config import MODEL_PATH
 
     def chk_model():
-        assert os.path.exists(MODEL_PATH), f"vaniguard.onnx not found at {MODEL_PATH}"
+        assert os.path.exists(MODEL_PATH), f"hahlou.onnx not found at {MODEL_PATH}"
         size_mb = os.path.getsize(MODEL_PATH) / 1e6
         return f"{MODEL_PATH}  ({size_mb:.1f} MB)"
 
-    check("vaniguard.onnx exists on disk", chk_model, verbose)
+    check("hahlou.onnx exists on disk", chk_model, verbose)
 
     # ── Stage 1: decode ──────────────────────────────────────────────
     print(f"\n{BOLD}Stage 1 · Audio decode (_decode_audio_bytes){RESET}")
@@ -339,7 +339,7 @@ def run_all(verbose: bool = False) -> int:
 
 # ── Entry point ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="VaniGuard smoke test")
+    parser = argparse.ArgumentParser(description="Hahlou smoke test")
     parser.add_argument("--verbose", action="store_true", help="Print step details")
     args = parser.parse_args()
 

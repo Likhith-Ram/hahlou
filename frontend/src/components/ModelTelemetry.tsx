@@ -203,7 +203,7 @@ export function ModelTelemetry() {
         <div>
           <h2 className="text-xl font-semibold text-slate-200">Model Telemetry</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Real-time inference statistics from the VaniGuard ONNX model
+            Real-time inference statistics from the Hahlou ONNX model
           </p>
         </div>
         <button

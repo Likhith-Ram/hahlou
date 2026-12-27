@@ -1,446 +1,547 @@
 /**
- * app/(tabs)/monitor.tsx — Live Monitor screen.
+ * app/(tabs)/monitor.tsx — Live Monitor screen matching Stitch LiveMonitor.html.
  *
- * Continuously records 3-second audio chunks from the microphone
- * and sends each to the API for analysis. Displays a scrolling
- * feed of real-time verdicts — the SIH demo killer feature.
- *
- * Usage: Put a phone call on speaker, start monitoring.
+ * MVP prototype note:
+ * - On iOS, records 3-second Linear PCM WAV chunks and posts each to /analyze
+ *   (fits within the backend's 30 req/min default limit).
+ * - On Android, expo-av does not emit raw PCM WAV natively (it writes AAC/M4A),
+ *   so the screen surfaces that constraint honestly instead of failing silently.
+ * - Includes real-time transcript context checking via POST /api/context/analyze.
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import { Audio } from 'expo-av';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
-  FlatList,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeInRight,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
-import { Audio } from 'expo-av';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { StatusDot } from '@/components/StatusDot';
-import { brand, radius, risk, spacing, status, surface, text as textColors } from '@/constants/Colors';
-import { detectAudio, type DetectionResult } from '@/services/api';
+import { EditorialHeader, FlatWaveform } from '@/components/EditorialChrome';
+import { colors, radius, spacing, typography } from '@/constants/Colors';
+import {
+  ApiError,
+  analyzeContext,
+  detectAudio,
+  tierLabel,
+  type FusedAssessment,
+  type InterventionTier,
+} from '@/services/api';
 
-// Duration of each recording chunk in milliseconds
 const CHUNK_DURATION_MS = 3000;
 
-interface MonitorEntry {
-  id: string;
-  timestamp: string;
-  result: DetectionResult;
+const WAV_RECORDING_OPTIONS: Audio.RecordingOptions = {
+  isMeteringEnabled: false,
+  android: {
+    extension: '.m4a',
+    outputFormat: Audio.AndroidOutputFormat.MPEG_4,
+    audioEncoder: Audio.AndroidAudioEncoder.AAC,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    bitRate: 64000,
+  },
+  ios: {
+    extension: '.wav',
+    outputFormat: Audio.IOSOutputFormat.LINEARPCM,
+    audioQuality: Audio.IOSAudioQuality.HIGH,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    bitRate: 256000,
+    linearPCMBitDepth: 16,
+    linearPCMIsBigEndian: false,
+    linearPCMIsFloat: false,
+  },
+  web: {
+    mimeType: 'audio/webm',
+    bitsPerSecond: 64000,
+  },
+};
+
+function formatTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export default function MonitorScreen() {
   const [isMonitoring, setIsMonitoring] = useState(false);
-  const [entries, setEntries] = useState<MonitorEntry[]>([]);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [chunksAnalyzed, setChunksAnalyzed] = useState(0);
-  const [aiDetected, setAiDetected] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [latestScore, setLatestScore] = useState<number>(0);
+  const [latestProbAi, setLatestProbAi] = useState<number>(0);
+  const [latestAssessment, setLatestAssessment] = useState<FusedAssessment | null>(null);
+  const [transcript, setTranscript] = useState('');
+  const [statusError, setStatusError] = useState<string | null>(null);
+
   const isMonitoringRef = useRef(false);
   const recordingRef = useRef<Audio.Recording | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Pulse animation
-  const pulseOpacity = useSharedValue(1);
-  const pulseStyle = useAnimatedStyle(() => ({
-    opacity: pulseOpacity.value,
-  }));
+  const stopMonitoring = useCallback(async () => {
+    isMonitoringRef.current = false;
+    setIsMonitoring(false);
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (recordingRef.current) {
+      try {
+        await recordingRef.current.stopAndUnloadAsync();
+      } catch {
+        // Recording may already be unloaded
+      }
+      recordingRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopMonitoring();
+    };
+  }, [stopMonitoring]);
+
+  const recordLoop = async () => {
+    while (isMonitoringRef.current) {
+      try {
+        const { recording } = await Audio.Recording.createAsync(WAV_RECORDING_OPTIONS);
+        recordingRef.current = recording;
+
+        await new Promise((resolve) => setTimeout(resolve, CHUNK_DURATION_MS));
+        if (!isMonitoringRef.current) {
+          try {
+            await recording.stopAndUnloadAsync();
+          } catch {
+            // ignore
+          }
+          break;
+        }
+
+        await recording.stopAndUnloadAsync();
+        const uri = recording.getURI();
+        recordingRef.current = null;
+        if (!uri) continue;
+
+        const res = await detectAudio(
+          uri,
+          `chunk_${Date.now()}.wav`,
+          'audio/wav',
+          transcript,
+        );
+        setChunksAnalyzed((prev) => prev + 1);
+        setLatestProbAi(res.probability);
+        if (res.fused_assessment) {
+          setLatestAssessment(res.fused_assessment);
+          setLatestScore(Math.round(res.fused_assessment.overall_risk_pct));
+        } else {
+          setLatestScore(Math.round(res.probability * 100));
+        }
+        setStatusError(null);
+      } catch (err: any) {
+        if (err instanceof ApiError && err.statusCode === 429) {
+          setStatusError('Rate limit reached. Pausing 10 s before retrying.');
+          await new Promise((resolve) => setTimeout(resolve, 10000));
+        } else {
+          setStatusError(
+            err instanceof ApiError
+              ? err.detail
+              : err?.message || 'Chunk upload failed.',
+          );
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+    }
+  };
 
   const startMonitoring = async () => {
+    if (Platform.OS === 'android') {
+      setStatusError(
+        'Live mic capture in Expo Go emits M4A/AAC on Android, which needs backend ffmpeg decoding. Use the Analyze tab with WAV/FLAC/OGG/MP3 or test context phrases below.',
+      );
+      return;
+    }
+    if (Platform.OS === 'web') {
+      setStatusError(
+        'Use the Next.js web dashboard for live browser microphone streaming (/stream WebSocket).',
+      );
+      return;
+    }
     try {
-      setError(null);
-      setEntries([]);
-      setChunksAnalyzed(0);
-      setAiDetected(0);
-
-      // Request mic permission
-      const permission = await Audio.requestPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          'Permission Required',
-          'Microphone access is needed for live monitoring.',
-        );
+      setStatusError(null);
+      const perm = await Audio.requestPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission required', 'Microphone access is needed for live monitoring.');
         return;
       }
-
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: true,
         playsInSilentModeIOS: true,
       });
 
+      setElapsedSec(0);
+      setChunksAnalyzed(0);
       setIsMonitoring(true);
       isMonitoringRef.current = true;
 
-      // Start pulse
-      pulseOpacity.value = withRepeat(
-        withTiming(0.3, { duration: 600 }),
-        -1,
-        true,
-      );
+      timerRef.current = setInterval(() => {
+        setElapsedSec((prev) => prev + 1);
+      }, 1000);
 
-      // Start the recording loop
       recordLoop();
     } catch (err: any) {
-      setError('Failed to start monitoring: ' + (err.message || err));
+      setStatusError(err?.message || 'Failed to start monitoring.');
     }
   };
 
-  const recordLoop = async () => {
-    while (isMonitoringRef.current) {
-      try {
-        // Record a chunk
-        const { recording } = await Audio.Recording.createAsync(
-          Audio.RecordingOptionsPresets.HIGH_QUALITY,
-        );
-        recordingRef.current = recording;
-
-        // Wait for chunk duration
-        await new Promise(resolve => setTimeout(resolve, CHUNK_DURATION_MS));
-
-        // Check if still monitoring (user might have stopped during sleep)
-        if (!isMonitoringRef.current) {
-          try {
-            await recording.stopAndUnloadAsync();
-          } catch { /* ignore */ }
-          break;
-        }
-
-        // Stop and get URI
-        await recording.stopAndUnloadAsync();
-        const uri = recording.getURI();
-        recordingRef.current = null;
-
-        if (!uri) continue;
-
-        // Analyze (don't await — fire and forget for speed)
-        analyzeChunk(uri);
-      } catch (err: any) {
-        // If recording fails, wait and retry
-        if (isMonitoringRef.current) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-      }
+  const checkTranscriptContext = async () => {
+    const trimmed = transcript.trim();
+    if (!trimmed) {
+      setStatusError('Enter a caller phrase first to run context threat analysis.');
+      return;
     }
-  };
-
-  const analyzeChunk = async (uri: string) => {
     try {
-      const result = await detectAudio(uri, 'monitor_chunk.m4a', 'audio/m4a');
-
-      setChunksAnalyzed(c => c + 1);
-      if (result.is_ai) {
-        setAiDetected(a => a + 1);
-      }
-
-      const entry: MonitorEntry = {
-        id: Date.now().toString(),
-        timestamp: new Date().toLocaleTimeString(),
-        result,
-      };
-
-      setEntries(prev => [entry, ...prev].slice(0, 50)); // Keep last 50
-    } catch {
-      // Silently skip failed chunks
+      setStatusError(null);
+      const ctx = await analyzeContext(trimmed, 'caller', latestProbAi);
+      setLatestAssessment(ctx.fused_assessment);
+      setLatestScore(Math.round(ctx.fused_assessment.overall_risk_pct));
+    } catch (err: any) {
+      setStatusError(
+        err instanceof ApiError
+          ? err.detail
+          : err?.message || 'Could not reach context analysis endpoint.',
+      );
     }
   };
 
-  const stopMonitoring = async () => {
-    isMonitoringRef.current = false;
-    setIsMonitoring(false);
-    pulseOpacity.value = 1;
-
-    // Stop any active recording
-    if (recordingRef.current) {
-      try {
-        await recordingRef.current.stopAndUnloadAsync();
-      } catch { /* ignore */ }
-      recordingRef.current = null;
-    }
-
-    await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-  };
-
-  const getRiskColors = (riskLevel: string) => {
-    switch (riskLevel) {
-      case 'high': return risk.high;
-      case 'suspicious': return risk.suspicious;
-      case 'uncertain': return risk.uncertain;
-      default: return risk.low;
-    }
-  };
-
-  const renderEntry = useCallback(({ item, index }: { item: MonitorEntry; index: number }) => {
-    const riskTheme = getRiskColors(item.result.risk_level);
-    return (
-      <Animated.View
-        entering={FadeInRight.delay(index * 50).duration(300)}
-        style={[styles.entry, { borderLeftColor: riskTheme.border }]}
-      >
-        <View style={styles.entryHeader}>
-          <Text style={styles.entryTime}>{item.timestamp}</Text>
-          <View style={[styles.entryBadge, { backgroundColor: riskTheme.bg }]}>
-            <Text style={[styles.entryBadgeText, { color: riskTheme.text }]}>
-              {item.result.verdict}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.entryMetrics}>
-          <Text style={styles.entryMetric}>
-            AI: {(item.result.probability * 100).toFixed(1)}%
-          </Text>
-          <Text style={styles.entryMetric}>
-            Conf: {item.result.confidence_pct.toFixed(1)}%
-          </Text>
-        </View>
-      </Animated.View>
+  const handleAlertContact = () => {
+    Alert.alert(
+      'Alert trusted contact',
+      'Automated SMS dispatch is not enabled in v1. Call or message your trusted contact directly to verify the caller.',
     );
-  }, []);
+  };
+
+  const tier: InterventionTier = latestAssessment?.intervention_tier ?? (
+    latestScore >= 80 ? 'INTERVENE' : latestScore >= 40 ? 'CHALLENGE' : 'MONITOR'
+  );
+  const accent =
+    tier === 'INTERVENE'
+      ? colors.tertiary
+      : tier === 'CHALLENGE'
+        ? colors.secondary
+        : colors.primary;
+  const waveTone =
+    tier === 'INTERVENE' ? 'intervene' : tier === 'CHALLENGE' ? 'challenge' : 'calm';
+  const chips = latestAssessment?.evidence_chips ?? [];
 
   return (
-    <View style={styles.container}>
-      {/* Header Info */}
-      <View style={styles.header}>
-        <Text style={styles.heading}>🛡️ Live Monitor</Text>
-        <Text style={styles.subtitle}>
-          Continuously records 3-second chunks and analyzes each for AI-generated voice.
-          Put a call on speaker to monitor in real time.
-        </Text>
-      </View>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <EditorialHeader />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.topSection}>
+          {/* Active Session Metadata */}
+          <View style={styles.sessionRow}>
+            <Text style={styles.sessionLabel}>
+              {isMonitoring ? `Live session · ${chunksAnalyzed} clips` : 'Session idle'}
+            </Text>
+            <Text style={[styles.sessionTimer, { color: tier === 'INTERVENE' ? colors.tertiary : colors.onSurfaceVariant }]}>
+              {formatTimer(elapsedSec)}
+            </Text>
+          </View>
 
-      {/* Controls */}
-      <View style={styles.controls}>
-        {!isMonitoring ? (
+          {/* Live Threat Score */}
+          <View style={styles.scoreSection}>
+            <View style={styles.scoreHeader}>
+              <Text style={styles.metaLabel}>Live threat score</Text>
+              <Text
+                style={[
+                  styles.metaLabel,
+                  { color: tier === 'INTERVENE' ? colors.error : accent },
+                ]}
+              >
+                {tierLabel(tier)}
+              </Text>
+            </View>
+            <Text style={[styles.scoreNumber, { color: accent }]}>
+              {latestScore}/100
+            </Text>
+            <Text style={styles.headline}>
+              {latestAssessment?.alert_title ||
+                (isMonitoring
+                  ? 'Listening in 3-second audio windows'
+                  : 'Ready to monitor speaker audio or check call phrases')}
+            </Text>
+          </View>
+
+          {/* Evidence Chips */}
+          {chips.length > 0 ? (
+            <View style={styles.chipWrap}>
+              {chips.map((chip) => (
+                <View
+                  key={chip}
+                  style={[
+                    styles.chip,
+                    tier === 'INTERVENE' && { borderColor: colors.tertiary },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      tier === 'INTERVENE' && { color: colors.tertiary },
+                    ]}
+                  >
+                    {chip}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+
+        {/* Flat Waveform */}
+        <View style={styles.waveSection}>
+          <View style={styles.waveMetaRow}>
+            <Text style={styles.metaLabel}>Live call audio</Text>
+            <Text style={[styles.metaMono, { color: accent }]}>
+              {tier === 'INTERVENE'
+                ? 'High-risk pattern'
+                : tier === 'CHALLENGE'
+                  ? 'Elevated caution'
+                  : 'Baseline'}
+            </Text>
+          </View>
+          <FlatWaveform tone={waveTone} height={56} />
+        </View>
+
+        {/* Optional Context Phrase Check */}
+        <View style={styles.contextSection}>
+          <Text style={styles.metaLabel}>Check caller statement (context layer)</Text>
+          <TextInput
+            value={transcript}
+            onChangeText={setTranscript}
+            placeholder="e.g., Share the 6-digit OTP immediately to avoid arrest"
+            placeholderTextColor={colors.outline}
+            multiline
+            style={styles.textInput}
+          />
           <Pressable
-            style={({ pressed }) => [
-              styles.startButton,
-              pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] },
-            ]}
-            onPress={startMonitoring}
+            accessibilityRole="button"
+            onPress={checkTranscriptContext}
+            style={styles.contextBtn}
           >
-            <Text style={styles.startIcon}>🎤</Text>
-            <Text style={styles.startText}>Start Monitoring</Text>
+            <Text style={styles.secondaryBtnText}>Analyze statement</Text>
           </Pressable>
-        ) : (
-          <View style={styles.monitoringHeader}>
-            <Animated.View style={[styles.liveDot, pulseStyle]} />
-            <Text style={styles.liveText}>LIVE MONITORING</Text>
+        </View>
+
+        {statusError ? (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorText}>{statusError}</Text>
+          </View>
+        ) : null}
+
+        {/* Intervention Actions */}
+        <View style={styles.actions}>
+          {isMonitoring ? (
             <Pressable
-              style={({ pressed }) => [
-                styles.stopBtn,
-                pressed && { opacity: 0.8 },
-              ]}
+              accessibilityRole="button"
               onPress={stopMonitoring}
+              style={styles.destructiveBtn}
             >
-              <Text style={styles.stopBtnText}>■ Stop</Text>
+              <Text style={styles.destructiveBtnText}>End monitoring</Text>
             </Pressable>
-          </View>
-        )}
-      </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              onPress={startMonitoring}
+              style={tier === 'INTERVENE' ? styles.destructiveBtn : styles.primaryBtn}
+            >
+              <Text
+                style={
+                  tier === 'INTERVENE'
+                    ? styles.destructiveBtnText
+                    : styles.primaryBtnText
+                }
+              >
+                Start monitoring
+              </Text>
+            </Pressable>
+          )}
 
-      {/* Stats Bar */}
-      {(isMonitoring || entries.length > 0) && (
-        <View style={styles.statsBar}>
-          <View style={styles.stat}>
-            <Text style={styles.statValue}>{chunksAnalyzed}</Text>
-            <Text style={styles.statLabel}>Chunks</Text>
-          </View>
-          <View style={styles.stat}>
-            <Text style={[styles.statValue, aiDetected > 0 && { color: risk.high.text }]}>
-              {aiDetected}
-            </Text>
-            <Text style={styles.statLabel}>AI Alerts</Text>
-          </View>
-          <View style={styles.stat}>
-            <Text style={styles.statValue}>
-              {chunksAnalyzed > 0 ? `${((aiDetected / chunksAnalyzed) * 100).toFixed(0)}%` : '—'}
-            </Text>
-            <Text style={styles.statLabel}>AI Rate</Text>
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleAlertContact}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>Alert trusted contact</Text>
+          </Pressable>
         </View>
-      )}
-
-      {/* Error */}
-      {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>⚠️ {error}</Text>
-        </View>
-      )}
-
-      {/* Feed */}
-      {entries.length > 0 ? (
-        <FlatList
-          data={entries}
-          renderItem={renderEntry}
-          keyExtractor={item => item.id}
-          contentContainerStyle={{ padding: spacing.md, paddingTop: 0 }}
-          showsVerticalScrollIndicator={false}
-        />
-      ) : isMonitoring ? (
-        <View style={styles.waiting}>
-          <ActivityIndicator size="small" color={brand.primary} />
-          <Text style={styles.waitingText}>Recording first chunk…</Text>
-        </View>
-      ) : (
-        <View style={styles.empty}>
-          <Text style={styles.emptyIcon}>🛡️</Text>
-          <Text style={styles.emptyText}>
-            Tap "Start Monitoring" to begin real-time voice analysis
-          </Text>
-        </View>
-      )}
-    </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: surface.background },
-  header: { padding: spacing.md, paddingBottom: 0 },
-  heading: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: textColors.primary,
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: textColors.secondary,
-    marginTop: spacing.xs,
-    lineHeight: 19,
-  },
-
-  // Controls
-  controls: { padding: spacing.md },
-  startButton: {
-    backgroundColor: brand.primary,
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-  },
-  startIcon: { fontSize: 24 },
-  startText: { color: '#fff', fontSize: 18, fontWeight: '700' },
-
-  monitoringHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: status.error,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  liveDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: status.error,
-  },
-  liveText: {
+  safeArea: {
     flex: 1,
-    color: status.error,
-    fontSize: 14,
-    fontWeight: '700',
-    letterSpacing: 1,
+    backgroundColor: colors.background,
   },
-  stopBtn: {
-    backgroundColor: status.error,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+  scroll: {
+    flex: 1,
   },
-  stopBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
-
-  // Stats
-  statsBar: {
-    flexDirection: 'row',
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
-    backgroundColor: surface.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: surface.cardBorder,
-    padding: spacing.md,
-    gap: spacing.sm,
+  content: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.pageX,
+    paddingVertical: spacing.xl,
+    gap: spacing.lg,
   },
-  stat: { flex: 1, alignItems: 'center' },
-  statValue: { fontSize: 22, fontWeight: '700', color: textColors.primary },
-  statLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: textColors.muted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: 2,
+  topSection: {
+    gap: spacing.lg,
   },
-
-  // Feed entries
-  entry: {
-    backgroundColor: surface.card,
-    borderRadius: radius.sm,
-    borderLeftWidth: 3,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  entryHeader: {
+  sessionRow: {
+    paddingBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.outlineVariant,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.xs,
   },
-  entryTime: { color: textColors.muted, fontSize: 12 },
-  entryBadge: {
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 2,
+  sessionLabel: {
+    ...typography.monoMd,
+    color: colors.onSurface,
   },
-  entryBadgeText: { fontSize: 11, fontWeight: '700' },
-  entryMetrics: { flexDirection: 'row', gap: spacing.md },
-  entryMetric: { color: textColors.secondary, fontSize: 13 },
-
-  // Empty / waiting
-  waiting: {
-    alignItems: 'center',
-    padding: spacing.xl,
+  sessionTimer: {
+    ...typography.monoMd,
+    fontVariant: ['tabular-nums'],
+  },
+  scoreSection: {
     gap: spacing.sm,
   },
-  waitingText: { color: textColors.muted, fontSize: 14 },
-
-  empty: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.xl,
+  scoreHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
   },
-  emptyIcon: { fontSize: 64, marginBottom: spacing.md },
-  emptyText: {
-    color: textColors.muted,
-    fontSize: 16,
-    textAlign: 'center',
-    lineHeight: 24,
+  metaLabel: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
   },
-
-  // Error
-  errorBanner: {
-    backgroundColor: '#431407',
+  metaMono: {
+    ...typography.monoSm,
+  },
+  scoreNumber: {
+    ...typography.monoLg,
+    fontVariant: ['tabular-nums'],
+  },
+  headline: {
+    ...typography.headlineSm,
+    color: colors.onSurface,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: '#F97316',
-    padding: spacing.md,
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.sm,
+    borderColor: colors.outlineVariant,
   },
-  errorText: { color: '#FDBA74', fontSize: 13, textAlign: 'center' },
+  chipText: {
+    ...typography.labelMd,
+    color: colors.onSurfaceVariant,
+  },
+  waveSection: {
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.outlineVariant,
+    gap: spacing.sm,
+  },
+  waveMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  contextSection: {
+    gap: spacing.sm,
+  },
+  textInput: {
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: colors.onSurface,
+    backgroundColor: colors.surfaceLowest,
+    ...typography.bodyMd,
+  },
+  contextBtn: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+  },
+  errorBanner: {
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.error,
+  },
+  errorText: {
+    ...typography.bodyMd,
+    color: colors.error,
+  },
+  actions: {
+    gap: spacing.md,
+  },
+  primaryBtn: {
+    width: '100%',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+  },
+  primaryBtnText: {
+    ...typography.labelLg,
+    color: colors.onPrimary,
+  },
+  destructiveBtn: {
+    width: '100%',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
+    backgroundColor: colors.error,
+    alignItems: 'center',
+  },
+  destructiveBtnText: {
+    ...typography.labelLg,
+    color: colors.onError,
+  },
+  secondaryBtn: {
+    width: '100%',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    ...typography.labelLg,
+    color: colors.onSurface,
+  },
 });

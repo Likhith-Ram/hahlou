@@ -1,161 +1,198 @@
 /**
- * VaniGuard Design System — Color tokens matching the Streamlit dark-glass theme.
+ * Hahlou Design System — Minimalist Editorial Dark tokens from Stitch DESIGN.md.
  *
- * All colors are defined here as a single source of truth.
+ * Single source of truth for palette, typography, spacing, and shape.
+ * Flat, hairline-divided surfaces: zero gradients, glows, or drop shadows.
  */
 
-// ── Brand Colors ─────────────────────────────────────────────────────────
+export const palette = {
+  dark: {
+    primary: '#9AE0C1',            // Celadon-mint — Shield / Monitor / Active
+    onPrimary: '#003827',
+    primaryContainer: '#7FC4A6',
+    secondary: '#E9C263',          // Brass-gold — Challenge / Suspicious
+    onSecondary: '#3F2E00',
+    tertiary: '#FFC3BA',           // Soft terracotta — Intervene score & waveform
+    onTertiary: '#630E08',
+    error: '#FFB4AB',              // Intervene destructive & high-severity label
+    onError: '#690005',
+    background: '#0F1412',         // Deep forest-basalt ground
+    surface: '#0F1412',
+    surfaceLowest: '#0A0F0D',
+    surfaceLow: '#181D1B',
+    surfaceContainer: '#1C211E',
+    surfaceHigh: '#262B29',
+    onSurface: '#DFE4E0',
+    onSurfaceVariant: '#BFC9C2',
+    outline: '#89938D',
+    outlineVariant: '#3F4944',     // 1px hairline dividers
+  },
+  light: {
+    primary: '#236A51',
+    onPrimary: '#FFFFFF',
+    primaryContainer: '#7FC4A6',
+    secondary: '#775A00',
+    onSecondary: '#FFFFFF',
+    tertiary: '#A23D31',
+    onTertiary: '#FFFFFF',
+    error: '#BA1A1A',
+    onError: '#FFFFFF',
+    background: '#F6FAF6',
+    surface: '#F6FAF6',
+    surfaceLowest: '#FFFFFF',
+    surfaceLow: '#F0F5F1',
+    surfaceContainer: '#EAEFEB',
+    surfaceHigh: '#E5E9E5',
+    onSurface: '#181D1B',
+    onSurfaceVariant: '#3F4944',
+    outline: '#6F7973',
+    outlineVariant: '#BFC9C2',
+  },
+} as const;
+
+export const colors = palette.dark;
+
+// ── Backward-compatible semantic tokens used by shared components ─────────
 export const brand = {
-  primary: '#7C3AED',       // Vibrant purple — main accent
-  primaryLight: '#A78BFA',  // Light purple — hover/active states
-  primaryDark: '#5B21B6',   // Deep purple — pressed states
-  gradient: ['#7C3AED', '#5B21B6'] as const,
+  primary: colors.primary,
+  primaryLight: colors.primaryContainer,
+  primaryDark: colors.onPrimary,
+  gradient: [colors.primary, colors.primaryContainer] as const,
 };
 
-// ── Surface Colors ───────────────────────────────────────────────────────
 export const surface = {
-  background: '#0F0D1A',    // Deepest background
-  card: '#1A1826',          // Card/panel background
-  cardBorder: '#2D2A45',    // Subtle borders
-  elevated: '#1E1B2E',      // Elevated surfaces (metrics)
-  input: '#16132A',         // Input fields
+  background: colors.background,
+  card: colors.surfaceLow,
+  cardBorder: colors.outlineVariant,
+  elevated: colors.surfaceContainer,
+  input: colors.surfaceLowest,
 };
 
-// ── Text Colors ──────────────────────────────────────────────────────────
 export const text = {
-  primary: '#E8E8F0',       // Main text
-  secondary: '#9CA3AF',     // Muted text
-  muted: '#6B7280',         // Very muted
-  inverse: '#0F0D1A',       // Text on light backgrounds
+  primary: colors.onSurface,
+  secondary: colors.onSurfaceVariant,
+  muted: colors.outline,
+  inverse: colors.onPrimary,
 };
 
-// ── Risk Band Colors ─────────────────────────────────────────────────────
 export const risk = {
   high: {
-    bg: '#7F1D1D',
-    text: '#FCA5A5',
-    border: '#EF4444',
-    icon: '#EF4444',
+    bg: colors.surfaceLow,
+    text: colors.tertiary,
+    border: colors.error,
+    icon: colors.error,
   },
   suspicious: {
-    bg: '#431407',
-    text: '#FDBA74',
-    border: '#F97316',
-    icon: '#F97316',
+    bg: colors.surfaceLow,
+    text: colors.secondary,
+    border: colors.secondary,
+    icon: colors.secondary,
   },
   uncertain: {
-    bg: '#713F12',
-    text: '#FDE68A',
-    border: '#F59E0B',
-    icon: '#F59E0B',
+    bg: colors.surfaceLow,
+    text: colors.secondary,
+    border: colors.outlineVariant,
+    icon: colors.secondary,
   },
   low: {
-    bg: '#14532D',
-    text: '#86EFAC',
-    border: '#22C55E',
-    icon: '#22C55E',
+    bg: colors.surfaceLow,
+    text: colors.primary,
+    border: colors.outlineVariant,
+    icon: colors.primary,
   },
 };
 
-// ── Verdict Colors ───────────────────────────────────────────────────────
 export const verdict = {
   ai: {
-    bgStart: '#7F1D1D',
-    bgEnd: '#450A0A',
-    border: '#EF4444',
-    text: '#FCA5A5',
-    icon: '🤖',
+    bgStart: colors.surfaceLow,
+    bgEnd: colors.surfaceLow,
+    border: colors.error,
+    text: colors.tertiary,
+    icon: '!',
   },
   human: {
-    bgStart: '#14532D',
-    bgEnd: '#052E16',
-    border: '#22C55E',
-    text: '#86EFAC',
-    icon: '✅',
+    bgStart: colors.surfaceLow,
+    bgEnd: colors.surfaceLow,
+    border: colors.primary,
+    text: colors.primary,
+    icon: '✓',
   },
   uncertain: {
-    bgStart: '#713F12',
-    bgEnd: '#422006',
-    border: '#F59E0B',
-    text: '#FDE68A',
-    icon: '⚠️',
+    bgStart: colors.surfaceLow,
+    bgEnd: colors.surfaceLow,
+    border: colors.secondary,
+    text: colors.secondary,
+    icon: '?',
   },
 };
 
-// ── Status Colors ────────────────────────────────────────────────────────
 export const status = {
-  success: '#22C55E',
-  warning: '#F59E0B',
-  error: '#EF4444',
-  info: '#3B82F6',
+  success: colors.primary,
+  warning: colors.secondary,
+  error: colors.error,
+  info: colors.onSurfaceVariant,
 };
 
-// ── Spacing ──────────────────────────────────────────────────────────────
+// ── Spacing (4px base grid matching Stitch DESIGN.md) ─────────────────────
 export const spacing = {
   xs: 4,
   sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
-  xxl: 48,
-};
+  md: 12,
+  lg: 16,
+  xl: 24,
+  xxl: 32,
+  xxxl: 48,
+  pageX: 24,
+} as const;
 
-// ── Border Radius ────────────────────────────────────────────────────────
+// ── Crisp editorial radii (0px–4px) ───────────────────────────────────────
 export const radius = {
-  sm: 8,
-  md: 14,
-  lg: 20,
+  none: 0,
+  sm: 4,
+  md: 4,
+  lg: 4,
+  xl: 4,
   full: 9999,
-};
+} as const;
 
-// ── Typography ───────────────────────────────────────────────────────────
+// ── Typography scale ──────────────────────────────────────────────────────
 export const typography = {
-  title: {
-    fontSize: 28,
-    fontWeight: '700' as const,
-    color: text.primary,
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontSize: 18,
-    fontWeight: '600' as const,
-    color: text.primary,
-  },
-  body: {
-    fontSize: 15,
-    fontWeight: '400' as const,
-    color: text.secondary,
-    lineHeight: 22,
-  },
-  caption: {
-    fontSize: 12,
-    fontWeight: '500' as const,
-    color: text.muted,
-    textTransform: 'uppercase' as const,
-    letterSpacing: 0.8,
-  },
-  metric: {
+  display: { fontSize: 32, fontWeight: '500' as const, lineHeight: 36, letterSpacing: -0.75 },
+  headlineLg: { fontSize: 24, fontWeight: '500' as const, lineHeight: 30, letterSpacing: -0.3 },
+  headlineSm: { fontSize: 20, fontWeight: '500' as const, lineHeight: 26, letterSpacing: -0.2 },
+  titleMd: { fontSize: 16, fontWeight: '600' as const, lineHeight: 22 },
+  bodyLg: { fontSize: 15, fontWeight: '400' as const, lineHeight: 23 },
+  bodyMd: { fontSize: 14, fontWeight: '400' as const, lineHeight: 20 },
+  labelLg: { fontSize: 14, fontWeight: '500' as const, lineHeight: 18, letterSpacing: 0.1 },
+  labelMd: { fontSize: 12, fontWeight: '500' as const, lineHeight: 16, letterSpacing: 0.3 },
+  labelSm: { fontSize: 12, fontWeight: '500' as const, lineHeight: 14, letterSpacing: 0.4 },
+  monoLg: {
+    fontFamily: 'SpaceMono',
     fontSize: 32,
-    fontWeight: '700' as const,
-    color: text.primary,
+    fontWeight: '500' as const,
+    lineHeight: 36,
+    letterSpacing: -0.75,
   },
+  monoMd: { fontFamily: 'SpaceMono', fontSize: 14, fontWeight: '500' as const, lineHeight: 18 },
+  monoSm: { fontFamily: 'SpaceMono', fontSize: 12, fontWeight: '400' as const, lineHeight: 16 },
 };
 
-// ── Tab Bar ──────────────────────────────────────────────────────────────
-// Exported in the format the Expo tabs template expects
-export default {
+// Expo default template compatibility
+const defaultTheme = {
   light: {
-    text: text.primary,
-    background: surface.background,
-    tint: brand.primary,
-    tabIconDefault: text.muted,
-    tabIconSelected: brand.primary,
+    text: palette.light.onSurface,
+    background: palette.light.background,
+    tint: palette.light.primary,
+    tabIconDefault: palette.light.onSurfaceVariant,
+    tabIconSelected: palette.light.primary,
   },
   dark: {
-    text: text.primary,
-    background: surface.background,
-    tint: brand.primary,
-    tabIconDefault: text.muted,
-    tabIconSelected: brand.primary,
+    text: colors.onSurface,
+    background: colors.background,
+    tint: colors.primary,
+    tabIconDefault: colors.onSurfaceVariant,
+    tabIconSelected: colors.primary,
   },
 };
+
+export default defaultTheme;

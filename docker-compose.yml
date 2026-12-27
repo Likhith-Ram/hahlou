@@ -1,20 +1,29 @@
+# CRIT-02: No credentials are hardcoded here.
+# Copy .env.example → .env and fill in real secrets before running.
+# The .env file must be listed in .gitignore (it already is).
+#
+# Required variables:
+#   POSTGRES_PASSWORD   — a strong random password for the database
+#   HAHLOU_API_KEY      — the shared secret used by the FastAPI backend
+
 services:
   db:
     image: postgres:16-alpine
-    container_name: vaniguard-postgres
+    container_name: hahlou-postgres
     environment:
-      POSTGRES_USER: vaniguard
-      POSTGRES_PASSWORD: vanipass123
-      POSTGRES_DB: vaniguard_db
+      POSTGRES_USER: hahlou
+      # Read from .env — NEVER hardcode this value here.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: hahlou_db
     ports:
       - "5433:5432"
     volumes:
-      - vaniguard_pg_data:/var/lib/postgresql/data
+      - hahlou_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vaniguard -d vaniguard_db"]
+      test: ["CMD-SHELL", "pg_isready -U hahlou -d hahlou_db"]
       interval: 5s
       timeout: 5s
       retries: 5
 
 volumes:
-  vaniguard_pg_data:
+  hahlou_pg_data:
