@@ -2,20 +2,20 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| Version | Supported |
+|---|---|
+| `main` / v1 prototype (`feat/hahlou-v1`) | Yes |
+| Legacy `VaniGuard` snapshots | No |
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Please **do not** open a public issue for security vulnerabilities. Report them privately through GitHub Security Advisories:
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+- **Report:** https://github.com/Likhith-Ram/hahlou/security/advisories/new
+
+Include:
+1. Affected file(s), endpoint(s), or component (`api/`, `src/`, `mobile/`, `frontend/`).
+2. Minimal steps to reproduce.
+3. Expected vs. actual security impact.
+
+Please note that Hahlou v1 is an MVP prototype: OTP SMS dispatch is mocked, mobile accounts are stored locally (`AsyncStorage`), and default dev API keys (`dev-key-change-me`) must be replaced with strong secrets via `.env` before any public deployment.

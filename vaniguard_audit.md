@@ -27,7 +27,7 @@
 ## 1. Security Vulnerabilities
 
 ### 🔴 CRIT-01 — Wildcard CORS (`allow_origins=["*"]` + credentials)
-**File:** [`api/main.py:37-43`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L37-L43)
+**File:** [`api/main.py:37-43`](api/main.py#L37-L43)
 
 ```python
 app.add_middleware(
@@ -43,7 +43,7 @@ app.add_middleware(
 ---
 
 ### 🔴 CRIT-02 — Hardcoded Database Credentials in Source & Docker
-**Files:** [`api/core/database.py:7`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/core/database.py#L7), [`docker-compose.yml:7`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/docker-compose.yml#L7)
+**Files:** [`api/core/database.py:7`](api/core/database.py#L7), [`docker-compose.yml:7`](docker-compose.yml#L7)
 
 ```python
 POSTGRES_PASSWORD = os.getenv("VANIGUARD_DB_PASSWORD", "vanipass123")
@@ -68,7 +68,7 @@ No JWT, no API key, no rate limiting.
 ---
 
 ### 🟠 HIGH-01 — No File Upload Validation
-**File:** [`api/main.py:60-61`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L60-L61)
+**File:** [`api/main.py:60-61`](api/main.py#L60-L61)
 
 ```python
 audio_bytes = await file.read()  # reads entire file into RAM
@@ -83,14 +83,14 @@ Fix: enforce `Content-Length` header check, use `UploadFile.read(max_size)`, val
 ---
 
 ### 🟠 HIGH-02 — Hardcoded `API_BASE` / WebSocket URLs on the Client
-**Files:** [`frontend/src/lib/api.ts:3`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/lib/api.ts#L3), [`frontend/src/components/LiveDetector.tsx:14`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L14), [`frontend/src/components/AuditLogs.tsx:14`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L14), [`frontend/src/hooks/useAudioStream.ts:61`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L61)
+**Files:** [`frontend/src/lib/api.ts:3`](frontend/src/lib/api.ts#L3), [`frontend/src/components/LiveDetector.tsx:14`](frontend/src/components/LiveDetector.tsx#L14), [`frontend/src/components/AuditLogs.tsx:14`](frontend/src/components/AuditLogs.tsx#L14), [`frontend/src/hooks/useAudioStream.ts:61`](frontend/src/hooks/useAudioStream.ts#L61)
 
 `http://localhost:8000` appears **four times** independently across the codebase. This will silently break in every non-localhost environment (deployed preview, production, CI). It should be a single `NEXT_PUBLIC_API_BASE` env variable.
 
 ---
 
 ### 🟠 HIGH-03 — OTP Is Client-Side Only (Security Theater)
-**File:** [`frontend/src/components/LiveDetector.tsx:22-40`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L22-L40)
+**File:** [`frontend/src/components/LiveDetector.tsx:22-40`](frontend/src/components/LiveDetector.tsx#L22-L40)
 
 ```tsx
 const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -100,7 +100,7 @@ The OTP is generated, stored, and "verified" entirely in the browser. Anyone who
 ---
 
 ### 🟠 HIGH-04 — Plaintext WebSocket (`ws://`, not `wss://`)
-**File:** [`frontend/src/hooks/useAudioStream.ts:61`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L61)
+**File:** [`frontend/src/hooks/useAudioStream.ts:61`](frontend/src/hooks/useAudioStream.ts#L61)
 
 ```ts
 wsRef.current = new WebSocket("ws://localhost:8000/stream");
@@ -117,7 +117,7 @@ Heavy ONNX inference (CPU-bound librosa + model run) is unmetered. A client can 
 ## 2. API & Backend Bottlenecks
 
 ### 🔴 CRIT-04 — Synchronous (CPU-Blocking) ONNX Inference Inside Async Handler
-**File:** [`api/main.py:63-64`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L63-L64)
+**File:** [`api/main.py:63-64`](api/main.py#L63-L64)
 
 ```python
 mel_norm, mel_tensor, duration_s = preprocess_audio(audio_bytes, ext)  # ← CPU-bound
@@ -130,14 +130,14 @@ Both are **pure synchronous CPU operations** called directly inside an `async de
 ---
 
 ### 🔴 CRIT-05 — `audio_bytes = await file.read()` Loads Entire File Into RAM
-**File:** [`api/main.py:60`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L60)
+**File:** [`api/main.py:60`](api/main.py#L60)
 
 For a 10 MB audio file: the full bytes sit in memory for the duration of preprocessing. With 10 concurrent uploads that's 100 MB just for raw bytes, before any numpy arrays are allocated. The mel spectrogram pipeline then allocates additional large numpy arrays. Add the lack of upload size limits (CRIT-03) and this is a straightforward memory-exhaustion vector.
 
 ---
 
 ### 🟠 HIGH-05 — Double `commit()` Per `/analyze` Request
-**Files:** [`api/main.py:77-83`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L77-L83), [`api/repositories/scan_repository.py:29`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/repositories/scan_repository.py#L29), [`api/core/database.py:38`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/core/database.py#L38)
+**Files:** [`api/main.py:77-83`](api/main.py#L77-L83), [`api/repositories/scan_repository.py:29`](api/repositories/scan_repository.py#L29), [`api/core/database.py:38`](api/core/database.py#L38)
 
 `ScanRepository.create_scan()` calls `await self.session.commit()` explicitly. Then `get_db()` calls `await session.commit()` again in its `finally` block. This is two round-trips to PostgreSQL per request and can cause subtle state issues if the second commit sees a dirty session after the first.
 
@@ -146,7 +146,7 @@ For a 10 MB audio file: the full bytes sit in memory for the duration of preproc
 ---
 
 ### 🟠 HIGH-06 — Two Separate DB Queries for History + Count (N+1 Pattern)
-**File:** [`api/main.py:135-145`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L135-L145)
+**File:** [`api/main.py:135-145`](api/main.py#L135-L145)
 
 ```python
 result = await db.execute(query)  # Query 1: fetch rows
@@ -157,7 +157,7 @@ These are sequential round-trips. The `COUNT(*)` on the full `audio_scans` table
 ---
 
 ### 🟠 HIGH-07 — `language` Column Has No Index
-**File:** [`api/models/models.py:70`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/models/models.py#L70)
+**File:** [`api/models/models.py:70`](api/models/models.py#L70)
 
 ```python
 language = Column(String(20), nullable=True)
@@ -167,7 +167,7 @@ The `/api/scans/history` endpoint filters by `language` (a user-facing filter). 
 ---
 
 ### 🟡 MED-02 — `verdict` Column Has No Index on `AudioScan`
-**File:** [`api/models/models.py:72`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/models/models.py#L72)
+**File:** [`api/models/models.py:72`](api/models/models.py#L72)
 
 ```python
 verdict = Column(Enum(Verdict), nullable=False)
@@ -177,14 +177,14 @@ Also filtered in history queries. No index. Add `index=True`.
 ---
 
 ### 🟡 MED-03 — `scanned_at` Has No Index
-**File:** [`api/models/models.py:75`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/models/models.py#L75)
+**File:** [`api/models/models.py:75`](api/models/models.py#L75)
 
 The default sort order for all history endpoints is `ORDER BY scanned_at DESC`. Without an index this is a full-table sequential sort for every page load. Add an index (ideally a `BRIN` or `BTREE DESC` index since it's an append-only time column).
 
 ---
 
 ### 🟡 MED-04 — Offset Pagination (`/api/history`) Has O(N) Performance
-**File:** [`api/main.py:135-140`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L135-L140)
+**File:** [`api/main.py:135-140`](api/main.py#L135-L140)
 
 ```python
 .offset(offset)
@@ -194,7 +194,7 @@ PostgreSQL must scan and discard `offset` rows before returning results. At `off
 ---
 
 ### 🟡 MED-05 — Cursor Pagination Has an Extra DB Lookup Per Page
-**File:** [`api/repositories/scan_repository.py:51`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/repositories/scan_repository.py#L51-L56)
+**File:** [`api/repositories/scan_repository.py:51`](api/repositories/scan_repository.py#L51-L56)
 
 ```python
 cursor_scan = await self.session.get(AudioScan, cursor)  # extra round-trip
@@ -204,7 +204,7 @@ For every paginated page request, a full extra `SELECT * FROM audio_scans WHERE 
 ---
 
 ### 🟡 MED-06 — `/api/stats` Has No Caching
-**File:** [`api/main.py:170-200`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L170-L200)
+**File:** [`api/main.py:170-200`](api/main.py#L170-L200)
 
 The aggregate stats query (5 `COUNT`/`SUM`/`AVG` operations on the full table) runs on every call. The `ModelTelemetry` component calls both `fetchStats()` and `fetchHistory(100)` on every mount. With no caching at API or client level, navigating to the Telemetry tab always triggers two uncached full-table aggregations.
 
@@ -213,7 +213,7 @@ The aggregate stats query (5 `COUNT`/`SUM`/`AVG` operations on the full table) r
 ## 3. ML Pipeline Performance
 
 ### 🟠 HIGH-08 — librosa in Streaming Loop Blocks Event Loop on Every Window
-**File:** [`src/pipeline.py:207-210`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/pipeline.py#L207-L210)
+**File:** [`src/pipeline.py:207-210`](src/pipeline.py#L207-L210)
 
 ```python
 def _process_window(self, window: np.ndarray) -> WindowResult:
@@ -225,7 +225,7 @@ In the `/stream` WebSocket endpoint, `sp.write(chunk)` is called from the async 
 ---
 
 ### 🟠 HIGH-09 — `np.concatenate` in a Hot Path Creates New Arrays Every Chunk
-**File:** [`src/pipeline.py:156`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/pipeline.py#L156)
+**File:** [`src/pipeline.py:156`](src/pipeline.py#L156)
 
 ```python
 self._buffer = np.concatenate([self._buffer, chunk])
@@ -241,7 +241,7 @@ This creates a new view/copy on every hop. Use `np.ndarray` with a circular inde
 ---
 
 ### 🟠 HIGH-10 — `_history = self._history[-self.history_size:]` — List Slice Every Window
-**File:** [`src/risk_engine.py:130`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/risk_engine.py#L130)
+**File:** [`src/risk_engine.py:130`](src/risk_engine.py#L130)
 
 ```python
 self._history = self._history[-self.history_size:]
@@ -251,14 +251,14 @@ Creates a new Python list every time the history overflows. Use `collections.deq
 ---
 
 ### 🟡 MED-07 — librosa Called Twice With Identical Parameters for Same Data
-**File:** [`src/features.py:68-71`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/features.py#L68-L71), [`src/features.py:120-123`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/features.py#L120-L123)
+**File:** [`src/features.py:68-71`](src/features.py#L68-L71), [`src/features.py:120-123`](src/features.py#L120-L123)
 
 `preprocess_audio` and `preprocess_audio_array` duplicate the identical mel spectrogram pipeline (stages 4–6). They share no code or cache. For the streaming path, every window recomputes from scratch with no memoization. This is unavoidable for different windows but should at least be a single shared function.
 
 ---
 
 ### 🟡 MED-08 — `ScriptProcessorNode` is Deprecated
-**File:** [`frontend/src/hooks/useAudioStream.ts:107`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L107)
+**File:** [`frontend/src/hooks/useAudioStream.ts:107`](frontend/src/hooks/useAudioStream.ts#L107)
 
 ```ts
 const processor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -268,7 +268,7 @@ const processor = audioCtx.createScriptProcessor(4096, 1, 1);
 ---
 
 ### 🟡 MED-09 — ONNX Runtime Runs Only on CPU
-**File:** [`src/model.py:48`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/src/model.py#L48)
+**File:** [`src/model.py:48`](src/model.py#L48)
 
 ```python
 sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
@@ -280,7 +280,7 @@ No GPU, DirectML, or CUDA provider is attempted. For a deployed service handling
 ## 4. Database & Query Inefficiencies
 
 ### 🟠 HIGH-11 — `spectral_features` JSONB Column Stores Derived/Redundant Data
-**File:** [`api/main.py:82`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L82)
+**File:** [`api/main.py:82`](api/main.py#L82)
 
 ```python
 spectral_features={"confidence": float(confidence), "duration": float(duration_s)},
@@ -293,7 +293,7 @@ spectral_features={"confidence": float(confidence), "duration": float(duration_s
 ---
 
 ### 🟡 MED-10 — `get_trusted_contacts` Makes Two Queries When One Will Do
-**File:** [`api/routes/users.py:64-67`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/routes/users.py#L64-L67)
+**File:** [`api/routes/users.py:64-67`](api/routes/users.py#L64-L67)
 
 ```python
 user = await repo.get_user_by_id(user_id)   # Query 1: check user exists
@@ -305,7 +305,7 @@ Can be merged into a single LEFT JOIN query. If the user doesn't exist, the cont
 ---
 
 ### 🟡 MED-11 — `next_cursor` Is Always the Last Item ID, Even on Last Page
-**File:** [`api/repositories/scan_repository.py:62`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/repositories/scan_repository.py#L62)
+**File:** [`api/repositories/scan_repository.py:62`](api/repositories/scan_repository.py#L62)
 
 ```python
 next_cursor = scans[-1].id if scans else None
@@ -317,7 +317,7 @@ This sets `next_cursor` even when the current page has fewer items than `limit`,
 ## 5. WebSocket Streaming Issues
 
 ### 🔴 CRIT-06 — WebSocket Handler Has No Authentication or Origin Check
-**File:** [`api/main.py:217-251`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L217-L251)
+**File:** [`api/main.py:217-251`](api/main.py#L217-L251)
 
 The `/stream` WebSocket endpoint accepts connections from any origin. Unlike HTTP, WebSocket connections are not protected by CORS — any webpage can connect. This means anyone can:
 - Stream audio to your inference server.
@@ -327,7 +327,7 @@ The `/stream` WebSocket endpoint accepts connections from any origin. Unlike HTT
 ---
 
 ### 🟠 HIGH-12 — WebSocket Has No Message Size Limit
-**File:** [`api/main.py:232`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L232)
+**File:** [`api/main.py:232`](api/main.py#L232)
 
 ```python
 data = await websocket.receive_bytes()
@@ -337,7 +337,7 @@ A client can send arbitrarily large binary messages. `np.frombuffer(data, dtype=
 ---
 
 ### 🟠 HIGH-13 — WebSocket `flush()` Results Are Discarded Silently
-**File:** [`api/main.py:248-250`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L248-L250)
+**File:** [`api/main.py:248-250`](api/main.py#L248-L250)
 
 ```python
 except WebSocketDisconnect:
@@ -350,7 +350,7 @@ On disconnect, the flush results are computed (expensive CPU work) but the `awai
 ---
 
 ### 🟡 MED-12 — Audio Leaks to `audioCtx.destination` (Speaker)
-**File:** [`frontend/src/hooks/useAudioStream.ts:117-118`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L117-L118)
+**File:** [`frontend/src/hooks/useAudioStream.ts:117-118`](frontend/src/hooks/useAudioStream.ts#L117-L118)
 
 ```ts
 source.connect(processor);
@@ -361,7 +361,7 @@ This feeds the microphone input back to the user's speakers, causing audio feedb
 ---
 
 ### 🟡 MED-13 — No WebSocket Reconnect Logic
-**File:** [`frontend/src/hooks/useAudioStream.ts:83-86`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L83-L86)
+**File:** [`frontend/src/hooks/useAudioStream.ts:83-86`](frontend/src/hooks/useAudioStream.ts#L83-L86)
 
 ```ts
 wsRef.current.onclose = () => {
@@ -375,7 +375,7 @@ Any network hiccup (brief WiFi drop, server restart) permanently stops the strea
 ## 6. Frontend Performance & State
 
 ### 🔴 CRIT-07 — `streamingResult` Is Recomputed With an IIFE on Every Render
-**File:** [`frontend/src/components/LiveDetector.tsx:305-326`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L305-L326)
+**File:** [`frontend/src/components/LiveDetector.tsx:305-326`](frontend/src/components/LiveDetector.tsx#L305-L326)
 
 ```tsx
 const streamingResult: DetectionResult | null = latestResult
@@ -390,7 +390,7 @@ This large transformation runs on *every single render* — which happens on eve
 ---
 
 ### 🟠 HIGH-14 — `TrustedCirclePanel` Fetches `GET /api/users/?limit=1` Then a Second Call Unconditionally
-**File:** [`frontend/src/components/LiveDetector.tsx:164-170`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L164-L170)
+**File:** [`frontend/src/components/LiveDetector.tsx:164-170`](frontend/src/components/LiveDetector.tsx#L164-L170)
 
 ```tsx
 const usersRes = await fetch(`${API_BASE}/api/users/?limit=1`);  // Fetch 1
@@ -402,7 +402,7 @@ Two sequential fetches every time the panel is opened. No caching, no SWR, no `u
 ---
 
 ### 🟠 HIGH-15 — `ModelTelemetry` Fetches 100 History Entries for Client-Side Charting
-**File:** [`frontend/src/components/ModelTelemetry.tsx:168`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/ModelTelemetry.tsx#L168)
+**File:** [`frontend/src/components/ModelTelemetry.tsx:168`](frontend/src/components/ModelTelemetry.tsx#L168)
 
 ```ts
 const [s, h] = await Promise.all([fetchStats(), fetchHistory(100)]);
@@ -412,7 +412,7 @@ The full 100-entry history payload is transferred just to build a client-side hi
 ---
 
 ### 🟠 HIGH-16 — `AuditLogs` Computes Language Filter List from Client Data, Not Server
-**File:** [`frontend/src/components/AuditLogs.tsx:155`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L155)
+**File:** [`frontend/src/components/AuditLogs.tsx:155`](frontend/src/components/AuditLogs.tsx#L155)
 
 ```tsx
 const languages = ["all", ...Array.from(new Set(items.map(i => i.language).filter(Boolean)))];
@@ -422,7 +422,7 @@ The language dropdown is derived from the currently loaded 20-item page. If a la
 ---
 
 ### 🟡 MED-14 — `MetricRow` Bars Animate from 0 on Every Streaming Result Update
-**File:** [`frontend/src/components/LiveDetector.tsx:505-510`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L505-L510)
+**File:** [`frontend/src/components/LiveDetector.tsx:505-510`](frontend/src/components/LiveDetector.tsx#L505-L510)
 
 ```tsx
 <motion.div
@@ -436,14 +436,14 @@ The language dropdown is derived from the currently loaded 20-item page. If a la
 ---
 
 ### 🟡 MED-15 — No `React.memo` / `useCallback` on `AuditLogs` Row Renders
-**File:** [`frontend/src/components/AuditLogs.tsx:265-301`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L265-L301)
+**File:** [`frontend/src/components/AuditLogs.tsx:265-301`](frontend/src/components/AuditLogs.tsx#L265-L301)
 
 All 20 rows re-render on every filter change or state update. Since `VerdictBadge` is a pure function, it should be `React.memo`'d. The inline `motion.tr` with complex class computations should be extracted to a memoized `AuditRow` component.
 
 ---
 
 ### 🟡 MED-16 — `buildMockHistory()` Creates New Array With `Math.random()` on Every Render in Non-Production
-**File:** [`frontend/src/components/ModelTelemetry.tsx:41-51`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/ModelTelemetry.tsx#L41-L51)
+**File:** [`frontend/src/components/ModelTelemetry.tsx:41-51`](frontend/src/components/ModelTelemetry.tsx#L41-L51)
 
 ```ts
 function buildMockHistory(): HistoryEntry[] {
@@ -459,7 +459,7 @@ function buildMockHistory(): HistoryEntry[] {
 ## 7. Bundle Size & Dependencies
 
 ### 🟡 MED-17 — Recharts Is Loaded on Every Page (Including Non-Telemetry)
-**File:** [`frontend/src/components/ModelTelemetry.tsx:1-19`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/ModelTelemetry.tsx#L1-L19)
+**File:** [`frontend/src/components/ModelTelemetry.tsx:1-19`](frontend/src/components/ModelTelemetry.tsx#L1-L19)
 
 `recharts` adds ~170 KB gzipped. It should only be loaded when the Telemetry tab is active. Use:
 ```tsx
@@ -470,14 +470,14 @@ Same applies to `framer-motion` (already large) — it's used in every component
 ---
 
 ### 🟡 MED-18 — `lucide-react` at v1.48.0 May Not Support Tree-Shaking Properly
-**File:** [`frontend/package.json:14`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/package.json#L14)
+**File:** [`frontend/package.json:14`](frontend/package.json#L14)
 
 Both `lucide-react` and `recharts` import many symbols. Verify that the build output tree-shakes unused icons. `LiveDetector.tsx` imports 9 icons; `ModelTelemetry.tsx` imports 6. Bundler analysis (e.g., `@next/bundle-analyzer`) should be run.
 
 ---
 
 ### 🟢 LOW-01 — `clsx` and `tailwind-merge` Are Both Installed But `cn()` Utility Is Only 2 Lines
-**File:** [`frontend/src/lib/utils.ts`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/lib/utils.ts)
+**File:** [`frontend/src/lib/utils.ts`](frontend/src/lib/utils.ts)
 
 Low issue, but `clsx` is only used through the `cn()` wrapper. If TailwindMerge's `twMerge` isn't being used for conflict resolution, just `clsx` alone saves a dependency.
 
@@ -486,7 +486,7 @@ Low issue, but `clsx` is only used through the `cn()` wrapper. If TailwindMerge'
 ## 8. Reliability & Error Handling
 
 ### 🔴 CRIT-08 — `preprocess_audio` Raises Uncaught `ValueError` Inside Async Route
-**File:** [`api/main.py:63`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L63)
+**File:** [`api/main.py:63`](api/main.py#L63)
 
 ```python
 mel_norm, mel_tensor, duration_s = preprocess_audio(audio_bytes, ext)
@@ -497,7 +497,7 @@ No try/except wraps the preprocessing call. If a user uploads a 0.1s clip or a c
 ---
 
 ### 🟠 HIGH-17 — WebSocket Handler Catches Only `WebSocketDisconnect`
-**File:** [`api/main.py:247`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L247)
+**File:** [`api/main.py:247`](api/main.py#L247)
 
 ```python
 except WebSocketDisconnect:
@@ -508,7 +508,7 @@ Any other exception in the loop (numpy error, ONNX runtime crash, corrupt PCM fr
 ---
 
 ### 🟠 HIGH-18 — `handleFileUpload` Has No try/catch
-**File:** [`frontend/src/components/LiveDetector.tsx:339-348`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L339-L348)
+**File:** [`frontend/src/components/LiveDetector.tsx:339-348`](frontend/src/components/LiveDetector.tsx#L339-L348)
 
 ```tsx
 const handleFileUpload = async (e) => {
@@ -523,7 +523,7 @@ If `analyzeAudio` throws, `setIsAnalyzingFile(false)` is never called, leaving t
 ---
 
 ### 🟠 HIGH-19 — `model_error` Leaks Internal Filesystem Paths to API Clients
-**File:** [`api/main.py:211`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L211)
+**File:** [`api/main.py:211`](api/main.py#L211)
 
 ```python
 "model_error": _model_error,
@@ -533,14 +533,14 @@ If `analyzeAudio` throws, `setIsAnalyzingFile(false)` is never called, leaving t
 ---
 
 ### 🟡 MED-19 — No `AbortController` / Request Cancellation in API Client
-**File:** [`frontend/src/lib/api.ts:52-55`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/lib/api.ts#L52-L55)
+**File:** [`frontend/src/lib/api.ts:52-55`](frontend/src/lib/api.ts#L52-L55)
 
 If the user uploads a file, then immediately navigates away, the `fetch` request continues in the background, state updates may fire on an unmounted component, and the server wastes inference CPU. Use `AbortController` and cancel inflight requests on component unmount.
 
 ---
 
 ### 🟡 MED-20 — `exportCsv` Injects Unsanitized Data Into CSV
-**File:** [`frontend/src/components/AuditLogs.tsx:71-72`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L71-L72)
+**File:** [`frontend/src/components/AuditLogs.tsx:71-72`](frontend/src/components/AuditLogs.tsx#L71-L72)
 
 ```ts
 const rows = items.map(i => `${i.id},${i.time},${i.language},${i.risk},${i.verdict},${i.action}`);
@@ -552,7 +552,7 @@ CSV injection: if `i.language` contains a comma, newline, or formula prefix (`=C
 ## 9. Scalability Issues
 
 ### 🟠 HIGH-20 — Model Loaded at Module Import Time (Blocks Server Start)
-**File:** [`api/main.py:47`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L47)
+**File:** [`api/main.py:47`](api/main.py#L47)
 
 ```python
 session, _model_error = load_model()   # ← called at import time
@@ -562,7 +562,7 @@ This blocks the entire FastAPI startup until the ONNX model file is read from di
 ---
 
 ### 🟠 HIGH-21 — Single `StreamPipeline` + `RiskEngine` Instance Per WebSocket Connection
-**File:** [`api/main.py:226-227`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/main.py#L226-L227)
+**File:** [`api/main.py:226-227`](api/main.py#L226-L227)
 
 ```python
 sp = StreamPipeline(session=session)
@@ -573,7 +573,7 @@ These are created per connection, which is correct in principle, but the `sessio
 ---
 
 ### 🟡 MED-21 — `pool_size=10, max_overflow=20` Is Untuned
-**File:** [`api/core/database.py:17-19`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/api/core/database.py#L17-L19)
+**File:** [`api/core/database.py:17-19`](api/core/database.py#L17-L19)
 
 30 total connections are opened immediately regardless of load. Under light load this wastes PostgreSQL memory. Under inference-heavy load, the ONNX CPU work (not DB queries) is the bottleneck anyway. This should be profiled and tuned; consider `pool_timeout`, `pool_recycle`.
 
@@ -594,7 +594,7 @@ Icon-only buttons (close, refresh, resend) have no `aria-label`. Screen readers 
 ---
 
 ### 🟠 HIGH-23 — Color-Coded Risk Communication Without Text Alternative
-**File:** [`frontend/src/components/AuditLogs.tsx:283-293`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L283-L293)
+**File:** [`frontend/src/components/AuditLogs.tsx:283-293`](frontend/src/components/AuditLogs.tsx#L283-L293)
 
 ```tsx
 <span className={`font-mono font-bold ${item.risk > 70 ? "text-rose-400" : ...}`}>
@@ -606,28 +606,28 @@ Risk severity is communicated by color only. For users with color blindness (8% 
 ---
 
 ### 🟠 HIGH-24 — `<html lang="en">` But Content Targets Hindi/Telugu/Tamil Users
-**File:** [`frontend/src/app/layout.tsx:57`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/app/layout.tsx#L57)
+**File:** [`frontend/src/app/layout.tsx:57`](frontend/src/app/layout.tsx#L57)
 
 The application is explicitly for Indian language users. `lang="en"` means screen readers will pronounce any Hindi/Devanagari text in English phonetics. Pages or sections with non-Latin content need correct `lang` attributes.
 
 ---
 
 ### 🟡 MED-22 — Filter `<select>` Elements Have No `<label>` Tags
-**File:** [`frontend/src/components/AuditLogs.tsx:172-197`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L172-L197)
+**File:** [`frontend/src/components/AuditLogs.tsx:172-197`](frontend/src/components/AuditLogs.tsx#L172-L197)
 
 The verdict and language dropdowns lack `<label>` elements. They have `id` attributes but no corresponding `<label for="...">`. Screen readers cannot identify these controls.
 
 ---
 
 ### 🟡 MED-23 — `RiskGauge` SVG Has No ARIA Role or Description
-**File:** [`frontend/src/components/RiskGauge.tsx`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/RiskGauge.tsx)
+**File:** [`frontend/src/components/RiskGauge.tsx`](frontend/src/components/RiskGauge.tsx)
 
 The SVG gauge communicates the most critical information in the UI (risk score + verdict) but is invisible to screen readers. Add `role="img"` and `aria-label="Risk score: 87%, verdict: CLONED"`.
 
 ---
 
 ### 🟡 MED-24 — OTP Digits Rendered as Decorative `<div>` Elements
-**File:** [`frontend/src/components/LiveDetector.tsx:93-100`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/LiveDetector.tsx#L93-L100)
+**File:** [`frontend/src/components/LiveDetector.tsx:93-100`](frontend/src/components/LiveDetector.tsx#L93-L100)
 
 ```tsx
 {otp.split("").map((digit, i) => (
@@ -646,14 +646,14 @@ All Framer Motion animations play unconditionally. Users who have OS-level reduc
 ## 11. Concurrency & Race Conditions
 
 ### 🟠 HIGH-25 — Filter Change in `AuditLogs` Can Produce Stale State
-**File:** [`frontend/src/components/AuditLogs.tsx:110-143`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/components/AuditLogs.tsx#L110-L143)
+**File:** [`frontend/src/components/AuditLogs.tsx:110-143`](frontend/src/components/AuditLogs.tsx#L110-L143)
 
 `fetchPage` is an async function triggered by filter changes via `useEffect`. If the user changes the verdict filter, then quickly changes the language filter, two concurrent fetches race. The first to resolve sets `items`, the second overwrites it — potentially displaying data for the wrong filter combination. Use a request-cancel token (AbortController) or a `useRef` sequence number to discard stale responses.
 
 ---
 
 ### 🟠 HIGH-26 — `stopStream` Called Inside WebSocket `onclose` Creates a Re-entrant Loop
-**File:** [`frontend/src/hooks/useAudioStream.ts:83-86`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L83-L86)
+**File:** [`frontend/src/hooks/useAudioStream.ts:83-86`](frontend/src/hooks/useAudioStream.ts#L83-L86)
 
 ```ts
 wsRef.current.onclose = () => {
@@ -665,7 +665,7 @@ wsRef.current.onclose = () => {
 ---
 
 ### 🟡 MED-25 — No Debounce on Microphone Permission Re-request
-**File:** [`frontend/src/hooks/useAudioStream.ts:89-95`](file:///c:/Users/Asus/OneDrive/Desktop/Vani%20Guard/frontend/src/hooks/useAudioStream.ts#L89-L95)
+**File:** [`frontend/src/hooks/useAudioStream.ts:89-95`](frontend/src/hooks/useAudioStream.ts#L89-L95)
 
 If the user rapidly clicks "Start / Stop Live Stream", `getUserMedia()` can be called multiple times before the previous call resolves. This leaks `MediaStream` objects and holds multiple mic tracks open simultaneously.
 
