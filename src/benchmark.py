@@ -73,6 +73,7 @@ from src.config import (
 from src.features import _mel_to_tensor, _pad_or_trim
 from src.metrics import calibrate_thresholds, compute_eer
 from src.model import load_model, run_inference
+from src.scoring import PlattCalibrator, score_audio_robust
 
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".wav", ".flac", ".ogg", ".opus", ".mp3", ".m4a"})
 DEFAULT_CODECS: tuple[str, ...] = ("clean", "mp3", "ogg_opus", "ogg_vorbis")
@@ -330,8 +331,9 @@ def score_pcm(
     decoder: str = "production",
     mode: str = "first_3s",
     hop_s: float = STREAM_HOP_S,
+    calibrator: Optional[PlattCalibrator] = None,
 ) -> ClipScore:
-    """Score a decoded mono PCM clip using batch (first 3 s) or sliding-window mode."""
+    """Score a decoded mono PCM clip using batch, sliding-window, or robust log-odds mode."""
     duration_s = len(y) / SAMPLE_RATE
     if duration_s < MIN_DURATION:
         raise ValueError(
@@ -343,8 +345,29 @@ def score_pcm(
     rms = _compute_rms(y)
     windows: list[WindowPrediction] = []
 
-    if mode == "first_3s":
+    if mode in ("robust_median_logit", "robust_mean_logit", "dual_view_logit"):
+        t0 = time.perf_counter()
+        res = score_audio_robust(session, y, mode=mode, hop_s=hop_s, calibrator=calibrator)
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        prob_ai = res.prob_ai
+        pre_ms = total_ms
+        inf_ms = 0.0
+        windows = [
+            WindowPrediction(
+                start_s=0.0,
+                end_s=min(duration_s, DURATION),
+                rms=rms,
+                is_silence=rms < VAD_RMS_THRESHOLD,
+                prob_ai=p,
+                preprocess_ms=round(total_ms / max(res.n_windows, 1), 3),
+                inference_ms=0.0,
+            )
+            for p in res.window_probs
+        ]
+    elif mode == "first_3s":
         prob_ai, pre_ms, inf_ms = _run_window(session, y)
+        if calibrator is not None:
+            prob_ai = calibrator.apply(prob_ai)
         windows.append(
             WindowPrediction(
                 start_s=0.0,
@@ -389,9 +412,12 @@ def score_pcm(
         active = [w for w in windows if not w.is_silence] or windows
         probs = [w.prob_ai for w in active]
         prob_ai = float(max(probs) if mode == "multi_window_max" else np.mean(probs))
+        if calibrator is not None:
+            prob_ai = calibrator.apply(prob_ai)
     else:
         raise ValueError(
-            f"Unsupported mode '{mode}'. Choose from: first_3s, multi_window_max, multi_window_mean"
+            f"Unsupported mode '{mode}'. Choose from: first_3s, multi_window_max, "
+            "multi_window_mean, robust_median_logit, robust_mean_logit, dual_view_logit"
         )
 
     total_ms = pre_ms + inf_ms
@@ -821,6 +847,16 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Loaded model: {args.model}")
+    calibrator: Optional[PlattCalibrator] = None
+    if args.calibration:
+        calibrator = PlattCalibrator.load(args.calibration)
+        if calibrator is None:
+            print(f"ERROR: Could not load calibration artifact: {args.calibration}", file=sys.stderr)
+            return 1
+        print(
+            f"Loaded calibration: {args.calibration} "
+            f"(scale={calibrator.scale}, bias={calibrator.bias}, mode={calibrator.scoring_mode})"
+        )
     warmup_session(session, args.warmup)
 
     codecs = [c.strip().lower() for c in args.codecs.split(",") if c.strip()]
@@ -916,6 +952,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
                         decoder=dec_c,
                         mode=mode,
                         hop_s=args.hop_s,
+                        calibrator=calibrator,
                     )
                     slice_scores.append(cs)
                     all_records.append(asdict(cs))
@@ -999,8 +1036,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mode",
         default="first_3s",
-        choices=("first_3s", "multi_window_max", "multi_window_mean"),
+        choices=(
+            "first_3s",
+            "multi_window_max",
+            "multi_window_mean",
+            "robust_median_logit",
+            "robust_mean_logit",
+            "dual_view_logit",
+        ),
         help="Scoring mode for labeled evaluation.",
+    )
+    parser.add_argument(
+        "--calibration",
+        help="Optional path to Platt calibrator JSON (e.g., models/calibration.json).",
     )
     parser.add_argument(
         "--compare-modes",
