@@ -1,11 +1,33 @@
 /**
- * Hahlou Design System — Minimalist Editorial Dark tokens from Stitch DESIGN.md.
+ * Hahlou Design System — High-contrast Light & Dark editorial tokens.
  *
  * Single source of truth for palette, typography, spacing, and shape.
  * Flat, hairline-divided surfaces: zero gradients, glows, or drop shadows.
  */
 
-export const palette = {
+export interface AppPalette {
+  primary: string;
+  onPrimary: string;
+  primaryContainer: string;
+  secondary: string;
+  onSecondary: string;
+  tertiary: string;
+  onTertiary: string;
+  error: string;
+  onError: string;
+  background: string;
+  surface: string;
+  surfaceLowest: string;
+  surfaceLow: string;
+  surfaceContainer: string;
+  surfaceHigh: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  outline: string;
+  outlineVariant: string;
+}
+
+export const palette: { dark: AppPalette; light: AppPalette } = {
   dark: {
     primary: '#9AE0C1',            // Celadon-mint — Shield / Monitor / Active
     onPrimary: '#003827',
@@ -22,34 +44,35 @@ export const palette = {
     surfaceLow: '#181D1B',
     surfaceContainer: '#1C211E',
     surfaceHigh: '#262B29',
-    onSurface: '#DFE4E0',
+    onSurface: '#E5EBE7',          // Crisp high-contrast primary text
     onSurfaceVariant: '#BFC9C2',
     outline: '#89938D',
     outlineVariant: '#3F4944',     // 1px hairline dividers
   },
   light: {
-    primary: '#236A51',
+    primary: '#155D44',            // Deep emerald (>= 7:1 on #F7FAF8)
     onPrimary: '#FFFFFF',
     primaryContainer: '#7FC4A6',
-    secondary: '#775A00',
+    secondary: '#775300',          // Dark amber (>= 6.5:1 on #F7FAF8)
     onSecondary: '#FFFFFF',
-    tertiary: '#A23D31',
+    tertiary: '#9B2C20',           // Deep brick (>= 6.8:1 on #F7FAF8)
     onTertiary: '#FFFFFF',
-    error: '#BA1A1A',
+    error: '#B3261E',
     onError: '#FFFFFF',
-    background: '#F6FAF6',
-    surface: '#F6FAF6',
+    background: '#F7FAF8',         // Bright warm paper ground
+    surface: '#F7FAF8',
     surfaceLowest: '#FFFFFF',
-    surfaceLow: '#F0F5F1',
-    surfaceContainer: '#EAEFEB',
-    surfaceHigh: '#E5E9E5',
-    onSurface: '#181D1B',
-    onSurfaceVariant: '#3F4944',
-    outline: '#6F7973',
-    outlineVariant: '#BFC9C2',
+    surfaceLow: '#EEF3EF',
+    surfaceContainer: '#E7EEE9',
+    surfaceHigh: '#DCE4DE',
+    onSurface: '#111715',          // Near-black crisp primary text
+    onSurfaceVariant: '#3C4742',   // High-contrast secondary text (>= 9:1)
+    outline: '#626E68',
+    outlineVariant: '#C4CEC8',     // Clean 1px hairline dividers
   },
-} as const;
+};
 
+// Default static fallback for legacy components that don't yet consume useTheme()
 export const colors = palette.dark;
 
 // ── Backward-compatible semantic tokens used by shared components ─────────
@@ -133,7 +156,7 @@ export const status = {
   info: colors.onSurfaceVariant,
 };
 
-// ── Spacing (4px base grid matching Stitch DESIGN.md) ─────────────────────
+// ── Spacing (4px base grid) ───────────────────────────────────────────────
 export const spacing = {
   xs: 4,
   sm: 8,
@@ -142,42 +165,41 @@ export const spacing = {
   xl: 24,
   xxl: 32,
   xxxl: 48,
-  pageX: 24,
+  pageX: 20,
 } as const;
 
-// ── Crisp editorial radii (0px–4px) ───────────────────────────────────────
+// ── Crisp editorial radii ─────────────────────────────────────────────────
 export const radius = {
   none: 0,
-  sm: 4,
-  md: 4,
-  lg: 4,
-  xl: 4,
+  sm: 6,
+  md: 8,
+  lg: 12,
+  xl: 16,
   full: 9999,
 } as const;
 
 // ── Typography scale ──────────────────────────────────────────────────────
 export const typography = {
-  display: { fontSize: 32, fontWeight: '500' as const, lineHeight: 36, letterSpacing: -0.75 },
-  headlineLg: { fontSize: 24, fontWeight: '500' as const, lineHeight: 30, letterSpacing: -0.3 },
-  headlineSm: { fontSize: 20, fontWeight: '500' as const, lineHeight: 26, letterSpacing: -0.2 },
+  display: { fontSize: 30, fontWeight: '600' as const, lineHeight: 36, letterSpacing: -0.6 },
+  headlineLg: { fontSize: 24, fontWeight: '600' as const, lineHeight: 30, letterSpacing: -0.3 },
+  headlineSm: { fontSize: 19, fontWeight: '600' as const, lineHeight: 25, letterSpacing: -0.2 },
   titleMd: { fontSize: 16, fontWeight: '600' as const, lineHeight: 22 },
-  bodyLg: { fontSize: 15, fontWeight: '400' as const, lineHeight: 23 },
+  bodyLg: { fontSize: 15, fontWeight: '400' as const, lineHeight: 22 },
   bodyMd: { fontSize: 14, fontWeight: '400' as const, lineHeight: 20 },
-  labelLg: { fontSize: 14, fontWeight: '500' as const, lineHeight: 18, letterSpacing: 0.1 },
-  labelMd: { fontSize: 12, fontWeight: '500' as const, lineHeight: 16, letterSpacing: 0.3 },
-  labelSm: { fontSize: 12, fontWeight: '500' as const, lineHeight: 14, letterSpacing: 0.4 },
+  labelLg: { fontSize: 14, fontWeight: '600' as const, lineHeight: 18, letterSpacing: 0.1 },
+  labelMd: { fontSize: 12, fontWeight: '500' as const, lineHeight: 16, letterSpacing: 0.2 },
+  labelSm: { fontSize: 11, fontWeight: '500' as const, lineHeight: 14, letterSpacing: 0.3 },
   monoLg: {
     fontFamily: 'SpaceMono',
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: '500' as const,
     lineHeight: 36,
-    letterSpacing: -0.75,
+    letterSpacing: -0.6,
   },
   monoMd: { fontFamily: 'SpaceMono', fontSize: 14, fontWeight: '500' as const, lineHeight: 18 },
   monoSm: { fontFamily: 'SpaceMono', fontSize: 12, fontWeight: '400' as const, lineHeight: 16 },
 };
 
-// Expo default template compatibility
 const defaultTheme = {
   light: {
     text: palette.light.onSurface,
@@ -187,11 +209,11 @@ const defaultTheme = {
     tabIconSelected: palette.light.primary,
   },
   dark: {
-    text: colors.onSurface,
-    background: colors.background,
-    tint: colors.primary,
-    tabIconDefault: colors.onSurfaceVariant,
-    tabIconSelected: colors.primary,
+    text: palette.dark.onSurface,
+    background: palette.dark.background,
+    tint: palette.dark.primary,
+    tabIconDefault: palette.dark.onSurfaceVariant,
+    tabIconSelected: palette.dark.primary,
   },
 };
 

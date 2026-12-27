@@ -1,16 +1,18 @@
 /**
- * app/(tabs)/_layout.tsx — Quiet 4-tab navigation matching Stitch DESIGN.md.
- *
- * Tabs: Shield, Analyze, Monitor, History
+ * app/(tabs)/_layout.tsx — Familiar Google Phone–style 5-tab bar:
+ * Recents, Contacts, Keypad, Analyze, Settings
+ * (Active call monitor & legacy history stay hidden from the bar.)
  */
 
-import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { Platform } from 'react-native';
 
-import { colors } from '@/constants/Colors';
+import { useApp } from '@/context/AppContext';
 
 export default function TabLayout() {
+  const { colors } = useApp();
+
   return (
     <Tabs
       screenOptions={{
@@ -21,25 +23,51 @@ export default function TabLayout() {
           backgroundColor: colors.surface,
           borderTopColor: colors.outlineVariant,
           borderTopWidth: 1,
-          height: Platform.OS === 'android' ? 64 : 84,
+          height: Platform.OS === 'android' ? 66 : 84,
           paddingBottom: Platform.OS === 'android' ? 10 : 26,
-          paddingTop: 10,
+          paddingTop: 8,
           elevation: 0,
         },
         tabBarLabelStyle: {
-          fontSize: 12,
-          fontWeight: '500',
-          letterSpacing: 0.4,
+          fontSize: 11,
+          fontWeight: '600',
+          letterSpacing: 0.2,
         },
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Shield',
+          title: 'Recents',
           tabBarIcon: ({ color }) => (
             <SymbolView
-              name={{ ios: 'shield.fill', android: 'shield', web: 'shield' }}
+              name={{ ios: 'clock.fill', android: 'history', web: 'history' }}
+              tintColor={color}
+              size={20}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="contacts"
+        options={{
+          title: 'Contacts',
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{ ios: 'person.2.fill', android: 'contacts', web: 'contacts' }}
+              tintColor={color}
+              size={20}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="keypad"
+        options={{
+          title: 'Keypad',
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{ ios: 'circle.grid.3x3.fill', android: 'dialpad', web: 'dialpad' }}
               tintColor={color}
               size={20}
             />
@@ -60,31 +88,20 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="monitor"
+        name="settings"
         options={{
-          title: 'Monitor',
+          title: 'Settings',
           tabBarIcon: ({ color }) => (
             <SymbolView
-              name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
+              name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
               tintColor={color}
               size={20}
             />
           ),
         }}
       />
-      <Tabs.Screen
-        name="history"
-        options={{
-          title: 'History',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
-              tintColor={color}
-              size={20}
-            />
-          ),
-        }}
-      />
+      <Tabs.Screen name="monitor" options={{ href: null }} />
+      <Tabs.Screen name="history" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -1,25 +1,52 @@
 /**
- * components/EditorialChrome.tsx — Shared Stitch DESIGN.md header and flat waveform.
+ * components/EditorialChrome.tsx — Theme-aware shared header and flat waveform.
  */
 
+import { SymbolView } from 'expo-symbols';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { SymbolView } from 'expo-symbols';
 
-import { colors, spacing, typography } from '@/constants/Colors';
+import { spacing, typography } from '@/constants/Colors';
+import { useApp } from '@/context/AppContext';
 
-export function EditorialHeader() {
+interface EditorialHeaderProps {
+  title?: string;
+  rightText?: string;
+  rightSlot?: React.ReactNode;
+}
+
+export function EditorialHeader({
+  title = 'Hahlou',
+  rightText = 'HI · TA · TE · EN',
+  rightSlot,
+}: EditorialHeaderProps) {
+  const { colors } = useApp();
+
   return (
-    <View style={styles.header}>
+    <View
+      style={[
+        styles.header,
+        {
+          borderBottomColor: colors.outlineVariant,
+          backgroundColor: colors.surface,
+        },
+      ]}
+    >
       <View style={styles.brandRow}>
         <SymbolView
           name={{ ios: 'shield.fill', android: 'shield', web: 'shield' }}
           tintColor={colors.primary}
-          size={16}
+          size={17}
         />
-        <Text style={styles.brandTitle}>Hahlou</Text>
+        <Text style={[styles.brandTitle, { color: colors.onSurface }]}>
+          {title}
+        </Text>
       </View>
-      <Text style={styles.langTag}>HI · TA · TE · EN</Text>
+      {rightSlot ?? (
+        <Text style={[styles.langTag, { color: colors.onSurfaceVariant }]}>
+          {rightText}
+        </Text>
+      )}
     </View>
   );
 }
@@ -39,10 +66,8 @@ interface FlatWaveformProps {
   height?: number;
 }
 
-/**
- * Pure React Native hairline bar waveform (zero SVG dependency, zero glow/gradient).
- */
 export function FlatWaveform({ tone = 'calm', height = 56 }: FlatWaveformProps) {
+  const { colors } = useApp();
   const bars = tone === 'intervene' ? ELEVATED_BARS : CALM_BARS;
   const barColor =
     tone === 'intervene'
@@ -64,7 +89,7 @@ export function FlatWaveform({ tone = 'calm', height = 56 }: FlatWaveformProps) 
       }
       style={[styles.waveWrap, { height }]}
     >
-      <View style={styles.axisLine} />
+      <View style={[styles.axisLine, { backgroundColor: colors.outlineVariant }]} />
       <View style={styles.barsRow}>
         {bars.map((h, i) => (
           <View
@@ -86,14 +111,12 @@ export function FlatWaveform({ tone = 'calm', height = 56 }: FlatWaveformProps) 
 const styles = StyleSheet.create({
   header: {
     paddingHorizontal: spacing.pageX,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.outlineVariant,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.surface,
   },
   brandRow: {
     flexDirection: 'row',
@@ -102,11 +125,9 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     ...typography.titleMd,
-    color: colors.onSurface,
   },
   langTag: {
     ...typography.monoSm,
-    color: colors.onSurfaceVariant,
   },
   waveWrap: {
     width: '100%',
@@ -118,7 +139,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 1,
-    backgroundColor: colors.outlineVariant,
   },
   barsRow: {
     flexDirection: 'row',

@@ -1,36 +1,70 @@
 /**
- * app/_layout.tsx — Root layout for the Hahlou mobile app (Stitch Editorial Dark).
+ * app/_layout.tsx — Root layout for Hahlou with Light/Dark/System themes,
+ * onboarding gate, and post-call report modal.
  */
 
 import { useFonts } from 'expo-font';
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import 'react-native-reanimated';
 
-import { colors } from '@/constants/Colors';
+import { AppProvider, useApp } from '@/context/AppContext';
 
 export { ErrorBoundary } from 'expo-router';
 
 export const unstable_settings = {
-  initialRouteName: '(tabs)',
+  anchor: '(tabs)',
 };
 
 SplashScreen.preventAutoHideAsync();
 
-const HahlouTheme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    primary: colors.primary,
-    background: colors.background,
-    card: colors.surface,
-    border: colors.outlineVariant,
-    text: colors.onSurface,
-    notification: colors.error,
-  },
-};
+function RootNavigator() {
+  const { colors, resolvedTheme, hydrated } = useApp();
+
+  if (!hydrated) {
+    return null;
+  }
+
+  const base = resolvedTheme === 'dark' ? DarkTheme : DefaultTheme;
+  const navTheme = {
+    ...base,
+    colors: {
+      ...base.colors,
+      primary: colors.primary,
+      background: colors.background,
+      card: colors.surface,
+      border: colors.outlineVariant,
+      text: colors.onSurface,
+      notification: colors.error,
+    },
+  };
+
+  return (
+    <ThemeProvider value={navTheme}>
+      <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
+      <Stack screenOptions={{ contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="onboarding"
+          options={{ headerShown: false, presentation: 'fullScreenModal' }}
+        />
+        <Stack.Screen
+          name="call-detail"
+          options={{
+            presentation: 'modal',
+            title: 'Call Report',
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.onSurface,
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+      </Stack>
+    </ThemeProvider>
+  );
+}
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
@@ -52,12 +86,8 @@ export default function RootLayout() {
   }
 
   return (
-    <ThemeProvider value={HahlouTheme}>
-      <StatusBar style="light" />
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-      </Stack>
-    </ThemeProvider>
+    <AppProvider>
+      <RootNavigator />
+    </AppProvider>
   );
 }

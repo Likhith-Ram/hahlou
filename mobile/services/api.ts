@@ -10,7 +10,7 @@ import { Platform } from 'react-native';
 
 declare const process: { env: Record<string, string | undefined> };
 
-const getBaseUrl = (): string => {
+const getDefaultBaseUrl = (): string => {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (configured) {
     return configured.replace(/\/+$/, '');
@@ -19,7 +19,18 @@ const getBaseUrl = (): string => {
   return 'http://localhost:8000';
 };
 
-export const API_BASE_URL: string = getBaseUrl();
+export const DEFAULT_API_BASE_URL: string = getDefaultBaseUrl();
+let runtimeBaseUrlOverride: string | null = null;
+
+export function setApiBaseUrlOverride(url: string | null): void {
+  runtimeBaseUrlOverride = url?.trim().replace(/\/+$/, '') || null;
+}
+
+export function getApiBaseUrl(): string {
+  return runtimeBaseUrlOverride || DEFAULT_API_BASE_URL;
+}
+
+export const API_BASE_URL: string = DEFAULT_API_BASE_URL;
 
 // Never silently bake a dev secret into production builds.
 export const API_KEY: string =
@@ -125,10 +136,12 @@ async function fetchWithTimeout(
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err: any) {
+    const base = getApiBaseUrl();
     if (err?.name === 'AbortError') {
-      throw new ApiError(408, `Request timed out reaching ${API_BASE_URL}.`);
+      throw new ApiError(408, `Request timed out reaching ${base}.`);
     }
-    throw new ApiError(0, `Cannot reach backend at ${API_BASE_URL}.`);
+    const detail = err?.message ? ` (${err.message})` : '';
+    throw new ApiError(0, `Cannot reach backend at ${base}${detail}.`);
   } finally {
     clearTimeout(timer);
   }
@@ -200,7 +213,7 @@ export async function detectAudio(
     formData.append('transcript', trimmed);
   }
 
-  const response = await fetchWithTimeout(`${API_BASE_URL}/analyze`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/analyze`, {
     method: 'POST',
     headers: authHeaders(),
     body: formData,
@@ -250,7 +263,7 @@ export async function analyzeContext(
   requires_immediate_alert: boolean;
   fused_assessment: FusedAssessment;
 }> {
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/context/analyze`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/context/analyze`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ transcript, speaker, prob_ai: probAi }),
@@ -259,7 +272,7 @@ export async function analyzeContext(
 }
 
 export async function sendCallerOtp(callerPhone: string): Promise<{ status: string }> {
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/otp/send`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/otp/send`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ caller_phone: callerPhone }),
@@ -272,21 +285,21 @@ export async function getHistory(
   offset: number = 0,
 ): Promise<HistoryResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/history?${params}`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/history?${params}`, {
     headers: authHeaders(),
   });
   return handleResponse<HistoryResponse>(response);
 }
 
 export async function getStats(): Promise<{ stats: HistoryStats }> {
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/stats`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/stats`, {
     headers: authHeaders(),
   });
   return handleResponse<{ stats: HistoryStats }>(response);
 }
 
 export async function clearHistory(): Promise<{ message: string }> {
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/history`, {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/history`, {
     method: 'DELETE',
     headers: authHeaders(),
   });
@@ -294,6 +307,6 @@ export async function clearHistory(): Promise<{ message: string }> {
 }
 
 export async function checkHealth(): Promise<HealthResponse> {
-  const response = await fetchWithTimeout(`${API_BASE_URL}/api/health`, {}, 8_000);
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/api/health`, {}, 8_000);
   return handleResponse<HealthResponse>(response);
 }
