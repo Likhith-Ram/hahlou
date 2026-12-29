@@ -800,14 +800,16 @@ async def stream(websocket: WebSocket):
                         functools.partial(_process_window_sync, sp, chunk),
                     )
 
+                cal = _load_calibrator_once()
                 for r in results:
                     raw_prob = float(r.prob_ai)
-                    cal = _load_calibrator_once()
-                    latest_prob_ai = (
-                        cal.apply(raw_prob)
-                        if (cal is not None and not r.is_silence)
-                        else raw_prob
-                    )
+                    is_calibrated = session is not None and cal is not None and not r.is_silence
+                    if is_calibrated:
+                        latest_prob_ai = cal.apply(raw_prob, regime=r.regime)
+                        verdict, risk_band, risk_css = classify(latest_prob_ai)
+                    else:
+                        latest_prob_ai = raw_prob
+                        verdict, risk_band, risk_css = r.verdict, r.risk_band, r.risk_css
                     state = engine.ingest(latest_prob_ai)
                     fused = fusion.fuse(prob_ai=latest_prob_ai, context=latest_context)
 
@@ -815,9 +817,11 @@ async def stream(websocket: WebSocket):
                         "type": "audio_window",
                         "window_index": r.window_index,
                         "prob_ai": latest_prob_ai,
-                        "verdict": r.verdict,
-                        "risk_band": r.risk_band,
-                        "risk_css": r.risk_css,
+                        "verdict": verdict,
+                        "risk_band": risk_band,
+                        "risk_css": risk_css,
+                        "calibrated": is_calibrated,
+                        "regime": r.regime,
                         "status_level": state.level.name,
                         "status_confidence": float(state.confidence),
                         # Fused Decision & Threat Alert

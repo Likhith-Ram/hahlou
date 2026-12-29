@@ -14,7 +14,7 @@ import {
   useAudioRecorder,
   type RecordingOptions,
 } from 'expo-audio';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -161,10 +161,20 @@ export default function MonitorScreen() {
   const [statusError, setStatusError] = useState<string | null>(null);
 
   const recorder = useAudioRecorder(WAV_RECORDING_OPTIONS);
+  const isMountedRef = useRef(true);
+  const isLeavingRef = useRef(false);
   const isMonitoringRef = useRef(false);
+  const sessionGenRef = useRef(0);
+  const chunksAnalyzedRef = useRef(0);
+  const latestProbAiRef = useRef(0);
+  const transcriptRef = useRef(transcript);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<string | null>(null);
   const lastAudioUriRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
 
   const cleanupRecorder = useCallback(async () => {
     if (timerRef.current) {
@@ -181,11 +191,45 @@ export default function MonitorScreen() {
   }, [recorder]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      sessionGenRef.current += 1;
       isMonitoringRef.current = false;
       cleanupRecorder();
     };
   }, [cleanupRecorder]);
+
+  useEffect(() => {
+    if (!isMonitoring || elapsedSec < CHECK_WINDOW_SEC) return;
+    isMonitoringRef.current = false;
+    cleanupRecorder();
+  }, [cleanupRecorder, elapsedSec, isMonitoring]);
+
+  useFocusEffect(
+    useCallback(() => {
+      isLeavingRef.current = false;
+      return () => {
+        // Tab screens stay mounted on hardware/swipe back; stop capture on blur.
+        sessionGenRef.current += 1;
+        isMonitoringRef.current = false;
+        setIsMonitoring(false);
+        cleanupRecorder();
+      };
+    }, [cleanupRecorder]),
+  );
+
+  const handleBack = useCallback(async () => {
+    if (isLeavingRef.current) return;
+    isLeavingRef.current = true;
+    sessionGenRef.current += 1;
+    isMonitoringRef.current = false;
+    setIsMonitoring(false);
+    await cleanupRecorder();
+    if (isMountedRef.current) {
+      router.back();
+    }
+  }, [cleanupRecorder, router]);
 
   const tier: InterventionTier =
     latestAssessment?.intervention_tier ??
@@ -200,18 +244,32 @@ export default function MonitorScreen() {
     checkComplete &&
     !isFlaggedAi &&
     tier === 'MONITOR' &&
-    (chunksAnalyzed > 0 || Boolean(latestAssessment));
+    chunksAnalyzed > 0;
   const isNoAudioComplete =
     isMonitoring &&
     checkComplete &&
     !isFlaggedAi &&
-    chunksAnalyzed === 0 &&
-    !latestAssessment;
+    tier === 'MONITOR' &&
+    chunksAnalyzed === 0;
 
   const endAndSaveSession = useCallback(async () => {
+    sessionGenRef.current += 1;
     isMonitoringRef.current = false;
     setIsMonitoring(false);
     await cleanupRecorder();
+
+    const latestTranscript = transcriptRef.current.trim();
+    const isTextOnlyMonitor = chunksAnalyzed === 0 && !isFlaggedAi && tier === 'MONITOR';
+    const savedVerdict =
+      isTextOnlyMonitor && latestAssessment?.verdict === 'AUTHENTIC_SPEECH'
+        ? 'TEXT_ONLY_CHECK'
+        : latestAssessment?.verdict || 'SESSION_COMPLETE';
+    const savedAlertTitle = isTextOnlyMonitor
+      ? latestTranscript
+        ? 'Phrase check only (no audio analyzed)'
+        : 'Check ended (no audio captured)'
+      : latestAssessment?.alert_title ||
+        (isFlaggedAi ? 'AI voice alert triggered' : 'Voice sounded natural');
 
     const sessionId = `call_${Date.now()}`;
     addCallSession({
@@ -222,21 +280,16 @@ export default function MonitorScreen() {
       durationS: elapsedSec,
       score: latestScore,
       tier,
-      verdict: latestAssessment?.verdict || 'SESSION_COMPLETE',
-      alertTitle:
-        latestAssessment?.alert_title ||
-        (isFlaggedAi
-          ? 'AI voice alert triggered'
-          : chunksAnalyzed === 0 && !transcript.trim()
-            ? 'Check ended (no audio captured)'
-            : 'Voice sounded natural'),
-      transcript: transcript.trim(),
+      verdict: savedVerdict,
+      alertTitle: savedAlertTitle,
+      transcript: latestTranscript,
       evidenceChips: latestAssessment?.evidence_chips ?? [],
       guidance: latestAssessment?.user_guidance ?? [],
       audioUri: lastAudioUriRef.current,
       chunksAnalyzed,
     });
 
+    if (!isMountedRef.current) return;
     router.push({
       pathname: '/call-detail',
       params: { sessionId },
@@ -253,26 +306,35 @@ export default function MonitorScreen() {
     latestScore,
     router,
     tier,
-    transcript,
   ]);
 
-  const recordLoop = async () => {
-    while (isMonitoringRef.current) {
+  const recordLoop = async (sessionGen: number) => {
+    const isSessionActive = () =>
+      isMountedRef.current &&
+      isMonitoringRef.current &&
+      sessionGenRef.current === sessionGen;
+
+    while (isSessionActive()) {
       try {
         await recorder.prepareToRecordAsync();
+        if (!isSessionActive()) break;
         recorder.record();
 
         await new Promise((resolve) => setTimeout(resolve, CHUNK_DURATION_MS));
-        if (!isMonitoringRef.current) {
-          try {
-            if (recorder.isRecording) await recorder.stop();
-          } catch {
-            // ignore
+        if (!isSessionActive()) {
+          // Only stop the shared recorder if a newer session has not taken ownership.
+          if (isMountedRef.current && sessionGenRef.current === sessionGen) {
+            try {
+              if (recorder.isRecording) await recorder.stop();
+            } catch {
+              // ignore
+            }
           }
           break;
         }
 
         await recorder.stop();
+        if (!isSessionActive()) break;
         const uri = recorder.uri;
         if (!uri) continue;
         lastAudioUriRef.current = uri;
@@ -281,9 +343,12 @@ export default function MonitorScreen() {
           uri,
           `chunk_${Date.now()}.wav`,
           'audio/wav',
-          transcript,
+          transcriptRef.current,
           false,
         );
+        if (!isSessionActive()) break;
+        chunksAnalyzedRef.current += 1;
+        latestProbAiRef.current = res.probability;
         setChunksAnalyzed((prev) => prev + 1);
         setLatestProbAi(res.probability);
         if (res.fused_assessment) {
@@ -294,6 +359,7 @@ export default function MonitorScreen() {
         }
         setStatusError(null);
       } catch (err: any) {
+        if (!isSessionActive()) break;
         if (err instanceof ApiError && err.statusCode === 429) {
           setStatusError('Too many requests. Waiting 10s before checking again.');
           await new Promise((resolve) => setTimeout(resolve, 10000));
@@ -305,13 +371,28 @@ export default function MonitorScreen() {
           );
           await new Promise((resolve) => setTimeout(resolve, 2000));
         }
+        if (!isSessionActive()) break;
       }
     }
   };
 
   const startCallSession = async () => {
+    const sessionGen = sessionGenRef.current + 1;
+    sessionGenRef.current = sessionGen;
+    const isSessionActive = () =>
+      isMountedRef.current &&
+      isMonitoringRef.current &&
+      sessionGenRef.current === sessionGen;
+
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+
     setStatusError(null);
     setPlatformNote(null);
+    chunksAnalyzedRef.current = 0;
+    latestProbAiRef.current = 0;
     setElapsedSec(0);
     setChunksAnalyzed(0);
     setLatestAssessment(null);
@@ -323,31 +404,15 @@ export default function MonitorScreen() {
     setIsMonitoring(true);
     isMonitoringRef.current = true;
     timerRef.current = setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + 1;
-        if (next >= CHECK_WINDOW_SEC) {
-          if (timerRef.current) {
-            clearInterval(timerRef.current);
-            timerRef.current = null;
-          }
-          isMonitoringRef.current = false;
-          try {
-            if (recorder.isRecording) {
-              recorder.stop().catch(() => {});
-            }
-          } catch {
-            // ignore
-          }
-          return CHECK_WINDOW_SEC;
-        }
-        return next;
-      });
+      setElapsedSec((prev) => (prev >= CHECK_WINDOW_SEC ? CHECK_WINDOW_SEC : prev + 1));
     }, 1000);
 
     // Run context check immediately if user already typed a phrase.
-    if (transcript.trim()) {
-      analyzeContext(transcript.trim(), 'caller', 0)
+    const initialTranscript = transcriptRef.current.trim();
+    if (initialTranscript) {
+      analyzeContext(initialTranscript, 'caller', 0)
         .then((ctx) => {
+          if (!isSessionActive() || chunksAnalyzedRef.current > 0) return;
           setLatestAssessment(ctx.fused_assessment);
           setLatestScore(Math.round(ctx.fused_assessment.overall_risk_pct));
         })
@@ -363,6 +428,7 @@ export default function MonitorScreen() {
 
     try {
       const perm = await requestRecordingPermissionsAsync();
+      if (!isSessionActive()) return;
       if (!perm.granted) {
         setPlatformNote('Microphone access is off — you can still check caller phrases below.');
         return;
@@ -371,24 +437,32 @@ export default function MonitorScreen() {
         allowsRecording: true,
         playsInSilentMode: true,
       });
-      recordLoop();
+      if (!isSessionActive()) return;
+      recordLoop(sessionGen);
     } catch (err: any) {
+      if (!isSessionActive()) return;
       setStatusError(err?.message || 'Failed to start microphone capture.');
     }
   };
 
   const checkTranscriptContext = async () => {
-    const trimmed = transcript.trim();
+    const trimmed = transcriptRef.current.trim();
     if (!trimmed) {
       setStatusError('Type a short caller phrase first.');
       return;
     }
+    const reqGen = sessionGenRef.current;
+    const reqChunks = chunksAnalyzedRef.current;
     try {
       setStatusError(null);
-      const ctx = await analyzeContext(trimmed, 'caller', latestProbAi);
+      const ctx = await analyzeContext(trimmed, 'caller', latestProbAiRef.current);
+      if (!isMountedRef.current || sessionGenRef.current !== reqGen || chunksAnalyzedRef.current !== reqChunks) {
+        return;
+      }
       setLatestAssessment(ctx.fused_assessment);
       setLatestScore(Math.round(ctx.fused_assessment.overall_risk_pct));
     } catch (err: any) {
+      if (!isMountedRef.current || sessionGenRef.current !== reqGen) return;
       setStatusError(
         err instanceof ApiError
           ? err.detail
@@ -428,7 +502,7 @@ export default function MonitorScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
-          onPress={() => router.back()}
+          onPress={handleBack}
           style={[styles.iconCircle, { backgroundColor: colors.surfaceLow }]}
         >
           <BackIcon color={colors.onSurface} />
@@ -517,7 +591,9 @@ export default function MonitorScreen() {
               {isMonitoring
                 ? chunksAnalyzed > 0
                   ? `${chunksAnalyzed} audio clip${chunksAnalyzed === 1 ? '' : 's'} checked`
-                  : 'Listening for audio & phrases'
+                  : checkComplete
+                    ? 'No audio clips analyzed'
+                    : 'Listening for audio & phrases'
                 : 'Checks the first 15 seconds automatically'}
             </Text>
             <Text style={[styles.metaText, { color: colors.onSurfaceVariant }]}>
@@ -578,7 +654,7 @@ export default function MonitorScreen() {
           </Pressable>
         ) : null}
 
-        {/* Calm Green Safe Confirmation Banner after 15s (only when audio/phrases were actually analyzed) */}
+        {/* Calm Green Safe Confirmation Banner after 15s (only when audio clips were actually analyzed) */}
         {isCalmSafe ? (
           <View
             accessibilityLiveRegion="polite"
@@ -596,7 +672,7 @@ export default function MonitorScreen() {
           </View>
         ) : null}
 
-        {/* Honest neutral banner when 15s finished with zero audio/phrases analyzed */}
+        {/* Honest neutral banner when 15s finished with zero audio analyzed */}
         {isNoAudioComplete ? (
           <View
             accessibilityLiveRegion="polite"
@@ -608,7 +684,9 @@ export default function MonitorScreen() {
                 15-second check finished — no audio analyzed
               </Text>
               <Text style={[styles.safeBannerSub, { color: colors.onSurfaceVariant }]}>
-                No audio clips or phrases were checked. Add what the caller said or use Check for a recording.
+                {latestAssessment
+                  ? 'Only caller phrase text was checked — no voice audio was analyzed. Use Check for a recording.'
+                  : 'No audio clips or phrases were checked. Add what the caller said or use Check for a recording.'}
               </Text>
             </View>
           </View>
@@ -645,7 +723,10 @@ export default function MonitorScreen() {
           </Text>
           <TextInput
             value={transcript}
-            onChangeText={setTranscript}
+            onChangeText={(text) => {
+              transcriptRef.current = text;
+              setTranscript(text);
+            }}
             placeholder="e.g., Share the 6-digit OTP to unlock your account"
             placeholderTextColor={colors.onSurfaceVariant}
             multiline

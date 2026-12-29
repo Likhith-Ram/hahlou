@@ -25,6 +25,7 @@ import { HahlouMark } from '@/components/HahlouLogo';
 import { radius, spacing } from '@/constants/Colors';
 import { useApp } from '@/context/AppContext';
 import {
+  ApiError,
   checkHealth,
   getHistory,
   mapEntryToTier,
@@ -110,20 +111,38 @@ export default function RecentsScreen() {
 
   const [scans, setScans] = useState<HistoryEntry[]>([]);
   const [offline, setOffline] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<FilterKind>('all');
   const [query, setQuery] = useState('');
 
   const loadFeed = useCallback(async () => {
     try {
-      const [, hist] = await Promise.all([
+      const [healthResult, histResult] = await Promise.allSettled([
         checkHealth(),
-        getHistory(50, 0).catch(() => null),
+        getHistory(50, 0),
       ]);
-      setScans(hist?.entries ?? []);
+
+      if (healthResult.status === 'rejected') {
+        setOffline(true);
+        setHistoryError(null);
+        return;
+      }
+
       setOffline(false);
-    } catch {
-      setOffline(true);
+      if (histResult.status === 'fulfilled') {
+        setScans(histResult.value.entries);
+        setHistoryError(null);
+      } else {
+        const err = histResult.reason;
+        const detail =
+          err instanceof ApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : 'Could not load scan history.';
+        setHistoryError(detail);
+      }
     } finally {
       setRefreshing(false);
     }
@@ -343,6 +362,36 @@ export default function RecentsScreen() {
                   numberOfLines={1}
                 >
                   Offline mode · showing saved history
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setRefreshing(true);
+                    loadFeed();
+                  }}
+                  style={[
+                    styles.retryPill,
+                    { backgroundColor: colors.surfaceLow },
+                  ]}
+                >
+                  <Text style={[styles.retryText, { color: colors.primary }]}>
+                    Retry
+                  </Text>
+                </Pressable>
+              </View>
+            ) : historyError ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.offlineNotice,
+                  { backgroundColor: dangerBg },
+                ]}
+              >
+                <Text
+                  style={[styles.offlineText, { color: dangerFg }]}
+                  numberOfLines={2}
+                >
+                  {`History error · ${historyError}`}
                 </Text>
                 <Pressable
                   accessibilityRole="button"

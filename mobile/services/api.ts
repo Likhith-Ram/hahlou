@@ -78,6 +78,7 @@ export interface DetectionResult {
   duration_s: number;
   is_ai: boolean;
   model_loaded: boolean;
+  regime?: string;
   context_analysis?: ContextAnalysis | null;
   fused_assessment?: FusedAssessment | null;
 }
@@ -233,6 +234,7 @@ export async function detectAudio(
     duration_s: number;
     is_ai: boolean;
     model_loaded: boolean;
+    regime?: string;
     context_analysis?: ContextAnalysis | null;
     fused_assessment?: FusedAssessment | null;
   }>(response);
@@ -247,6 +249,7 @@ export async function detectAudio(
     duration_s: raw.duration_s,
     is_ai: raw.is_ai,
     model_loaded: raw.model_loaded,
+    regime: raw.regime,
     context_analysis: raw.context_analysis ?? null,
     fused_assessment: raw.fused_assessment ?? null,
   };

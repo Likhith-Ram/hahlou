@@ -67,6 +67,11 @@ from src.model import (                        # noqa: F401
     load_model,
     run_inference,
 )
+from src.scoring import (                      # noqa: F401
+    detect_regime,
+    estimate_highband_ratio,
+    estimate_snr_db,
+)
 
 
 # ── Streaming pipeline ────────────────────────────────────────────────────
@@ -96,6 +101,9 @@ class WindowResult:
 
     latency_ms: float = 0.0
     """End-to-end processing latency for this window in milliseconds."""
+
+    regime: str = "wideband_clean"
+    """Detected acoustic regime for condition-aware calibration."""
 
 
 @dataclass
@@ -258,6 +266,9 @@ class StreamPipeline:
         )
         prob_ai = run_inference(self.session, mel_tensor)
         verdict, risk_band, risk_css = classify(prob_ai)
+        snr_db = estimate_snr_db(window, sr=SAMPLE_RATE)
+        highband_ratio = estimate_highband_ratio(window, sr=SAMPLE_RATE)
+        regime = detect_regime(snr_db, highband_ratio)
         return WindowResult(
             window_index=idx,
             prob_ai=prob_ai,
@@ -266,4 +277,5 @@ class StreamPipeline:
             risk_css=risk_css,
             is_silence=False,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            regime=regime,
         )

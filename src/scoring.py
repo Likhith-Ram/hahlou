@@ -217,7 +217,7 @@ def estimate_highband_ratio(y: np.ndarray, sr: int = SAMPLE_RATE) -> float:
     core_power = float(np.sum(spec[(freqs >= 300.0) & (freqs <= 4000.0)]))
     high_power = float(np.sum(spec[(freqs >= 4200.0) & (freqs <= min(7900.0, sr / 2.0 - 50.0))]))
     if core_power <= 1e-12:
-        return 0.0
+        return 1.0
     return float(high_power / core_power)
 
 
@@ -255,10 +255,14 @@ class PlattCalibrator:
         scale, bias = self.scale, self.bias
         if regime and regime in self.regimes:
             cfg = self.regimes[regime]
-            r_scale = float(cfg.get("scale", scale))
-            r_bias = float(cfg.get("bias", bias))
-            if math.isfinite(r_scale) and math.isfinite(r_bias):
-                scale, bias = r_scale, r_bias
+            if isinstance(cfg, dict) and "scale" in cfg and "bias" in cfg:
+                try:
+                    r_scale = float(cfg["scale"])
+                    r_bias = float(cfg["bias"])
+                    if math.isfinite(r_scale) and math.isfinite(r_bias):
+                        scale, bias = r_scale, r_bias
+                except (TypeError, ValueError):
+                    pass
         return float(sigmoid(scale * logit(raw_prob) + bias))
 
     def save(self, path: str | Path) -> Path:
@@ -283,8 +287,11 @@ class PlattCalibrator:
             if isinstance(raw_regimes, dict):
                 for name, cfg in raw_regimes.items():
                     if isinstance(cfg, dict) and "scale" in cfg and "bias" in cfg:
-                        rs = float(cfg["scale"])
-                        rb = float(cfg["bias"])
+                        try:
+                            rs = float(cfg["scale"])
+                            rb = float(cfg["bias"])
+                        except (TypeError, ValueError):
+                            continue
                         if math.isfinite(rs) and math.isfinite(rb):
                             regimes[str(name)] = {"scale": rs, "bias": rb}
             return cls(
