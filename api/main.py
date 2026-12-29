@@ -286,6 +286,7 @@ def _run_inference_sync(audio_bytes: bytes, ext: str) -> dict:
             "scoring_mode": "fallback_random",
             "calibrated": False,
             "n_windows": 1,
+            "regime": "wideband_clean",
         }
 
     # Use cached calibration state (loaded once in lifespan — no per-request disk I/O).
@@ -311,6 +312,7 @@ def _run_inference_sync(audio_bytes: bytes, ext: str) -> dict:
         "scoring_mode": robust.scoring_mode,
         "calibrated": robust.calibrated,
         "n_windows": robust.n_windows,
+        "regime": robust.regime,
     }
 
 
@@ -330,6 +332,7 @@ async def analyze(
     request: Request,
     file: UploadFile = File(...),
     transcript: Optional[str] = Form(None),
+    persist: bool = Form(True),
     language: Optional[str] = Query(default="English"),
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_api_key),
@@ -434,7 +437,7 @@ async def analyze(
         db_verdict = Verdict.genuine
 
     # ── 6. Persist to DB (async — stays on the event loop) ────────────────
-    if db is not None:
+    if persist and db is not None:
         try:
             repo = ScanRepository(db)
             await repo.create_scan(
@@ -468,6 +471,7 @@ async def analyze(
         "scoring_mode": result.get("scoring_mode", "robust_median_logit"),
         "calibrated": bool(result.get("calibrated", False)),
         "n_windows": int(result.get("n_windows", 1)),
+        "regime": str(result.get("regime", "wideband_clean")),
         # Context Layer
         "context_analysis": {
             "context_risk_score": ctx_res.context_risk_score if ctx_res else 0.0,

@@ -282,6 +282,7 @@ export default function MonitorScreen() {
           `chunk_${Date.now()}.wav`,
           'audio/wav',
           transcript,
+          false,
         );
         setChunksAnalyzed((prev) => prev + 1);
         setLatestProbAi(res.probability);

@@ -200,6 +200,7 @@ export async function detectAudio(
   filename: string,
   mimeType: string = 'audio/wav',
   transcript?: string,
+  persist: boolean = true,
 ): Promise<DetectionResult> {
   const formData = new FormData();
   formData.append('file', {
@@ -211,6 +212,9 @@ export async function detectAudio(
   const trimmed = transcript?.trim();
   if (trimmed) {
     formData.append('transcript', trimmed);
+  }
+  if (!persist) {
+    formData.append('persist', 'false');
   }
 
   const response = await fetchWithTimeout(`${getApiBaseUrl()}/analyze`, {
