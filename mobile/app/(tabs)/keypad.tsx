@@ -7,6 +7,7 @@
  */
 
 import * as Haptics from 'expo-haptics';
+import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -31,6 +32,7 @@ const KEYS: Array<Array<{ d: string; sub?: string }>> = [
 ];
 
 export default function KeypadScreen() {
+  const router = useRouter();
   const { colors, resolvedTheme, isTrustedPhone } = useApp();
   const isDark = resolvedTheme === 'dark';
 
@@ -71,6 +73,18 @@ export default function KeypadScreen() {
     const clean = number.trim();
     if (!clean) return;
     Linking.openURL(`tel:${clean}`).catch(() => {});
+  };
+
+  const handleProtectedCheck = () => {
+    const clean = number.trim();
+    if (!clean) return;
+    router.push({
+      pathname: '/(tabs)/monitor',
+      params: {
+        name: matched?.name || '',
+        number: clean,
+      },
+    });
   };
 
   const handleDelete = () => {
@@ -173,9 +187,31 @@ export default function KeypadScreen() {
           ))}
         </View>
 
-        {/* Bottom Call Row: invisible spacer | Google Phone green Call | Backspace */}
+        {/* Bottom Call Row: Protected Check | Google Phone green Call | Backspace */}
         <View style={styles.actionRow}>
-          <View style={styles.sideSlot} />
+          {number.trim().length >= 3 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Run 15-second protected check"
+              onPress={handleProtectedCheck}
+              style={({ pressed }) => [
+                styles.sideSlot,
+                styles.backspaceBtn,
+                {
+                  backgroundColor: colors.primaryContainer,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <SymbolView
+                name={{ ios: 'shield.lefthalf.filled', android: 'security', web: 'security' }}
+                tintColor={colors.primary}
+                size={22}
+              />
+            </Pressable>
+          ) : (
+            <View style={styles.sideSlot} />
+          )}
 
           <Pressable
             accessibilityRole="button"

@@ -22,8 +22,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { radius, spacing } from '@/constants/Colors';
-import { useApp } from '@/context/AppContext';
+import { normalizePhoneE164, useApp } from '@/context/AppContext';
 import { fetchDeviceContacts, type DeviceContact } from '@/services/contacts';
+import {
+  getTelecomCapabilities,
+  syncCallDirectoryNumbers,
+} from '@/services/telecomBridge';
 
 type FilterTab = 'all' | 'trusted';
 
@@ -66,8 +70,43 @@ function getInitials(label: string): string {
 
 export default function ContactsScreen() {
   const router = useRouter();
-  const { colors, resolvedTheme, isTrustedPhone, toggleTrustedPhone, user } = useApp();
+  const {
+    colors,
+    resolvedTheme,
+    isTrustedPhone,
+    toggleTrustedPhone,
+    isAuthenticatedV2,
+    syncTrustedContactsToBackend,
+    trustedPhones,
+    user,
+  } = useApp();
   const isDark = resolvedTheme === 'dark';
+
+  const handleToggleTrust = useCallback(
+    (phone: string) => {
+      toggleTrustedPhone(phone);
+      if (isAuthenticatedV2) {
+        setTimeout(() => {
+          syncTrustedContactsToBackend().catch(() => {});
+        }, 50);
+      }
+      if (getTelecomCapabilities().nativeModuleAvailable) {
+        const phoneE164 = normalizePhoneE164(phone);
+        if (phoneE164) {
+          const allEntries = trustedPhones
+            .map((p) => normalizePhoneE164(p))
+            .filter((p): p is string => Boolean(p))
+            .map((num) => ({
+              phoneE164: num,
+              label: 'Hahlou Trusted',
+              action: 'allow' as const,
+            }));
+          syncCallDirectoryNumbers(allEntries).catch(() => {});
+        }
+      }
+    },
+    [isAuthenticatedV2, syncTrustedContactsToBackend, toggleTrustedPhone, trustedPhones],
+  );
 
   const [contacts, setContacts] = useState<DeviceContact[]>([]);
   const [granted, setGranted] = useState<boolean | null>(null);
@@ -75,10 +114,10 @@ export default function ContactsScreen() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterTab>('all');
 
-  const load = useCallback(async (askPermission: boolean) => {
+  const load = useCallback(async (askPermission: boolean, forceRefresh: boolean = false) => {
     setLoading(true);
     try {
-      const res = await fetchDeviceContacts(askPermission);
+      const res = await fetchDeviceContacts(askPermission, forceRefresh);
       setGranted(res.granted);
       setContacts(res.contacts);
     } catch {
@@ -197,9 +236,15 @@ export default function ContactsScreen() {
             );
           })}
           {granted && contacts.length > 0 ? (
-            <Text style={[styles.countLabel, { color: colors.onSurfaceVariant }]}>
-              {filtered.length} {filtered.length === 1 ? 'contact' : 'contacts'}
-            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => load(true, true)}
+              style={{ marginLeft: 'auto', paddingRight: 4 }}
+            >
+              <Text style={[styles.countLabel, { color: colors.onSurfaceVariant }]}>
+                {filtered.length} {filtered.length === 1 ? 'contact' : 'contacts'} · Refresh
+              </Text>
+            </Pressable>
           ) : null}
         </View>
       </View>
@@ -230,7 +275,7 @@ export default function ContactsScreen() {
             <Text style={[styles.emptyBody, { color: colors.onSurfaceVariant }]}>
               {Platform.OS === 'web'
                 ? 'Contacts import is available on Android and iOS devices.'
-                : 'Allow native Contacts access to browse callers and mark trusted numbers locally. Truecaller history cannot be imported (no public API).'}
+                : 'Allow native Contacts access to browse callers and mark trusted numbers locally.'}
             </Text>
             {Platform.OS !== 'web' ? (
               <Pressable
@@ -304,7 +349,7 @@ export default function ContactsScreen() {
                   accessibilityLabel={
                     trusted ? `Remove trust from ${item.name}` : `Mark ${item.name} as trusted`
                   }
-                  onPress={() => toggleTrustedPhone(item.phone)}
+                  onPress={() => handleToggleTrust(item.phone)}
                   style={[
                     styles.trustPill,
                     {

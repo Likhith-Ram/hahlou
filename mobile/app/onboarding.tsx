@@ -9,6 +9,7 @@ import { fetchDeviceContacts } from '@/services/contacts';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -20,21 +21,128 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { HahlouWordmark } from '@/components/HahlouLogo';
-import { useApp } from '@/context/AppContext';
+import { normalizePhoneE164, useApp } from '@/context/AppContext';
+import {
+  ApiError,
+  requestOtpV2,
+  updateMeV2,
+  verifyOtpV2,
+} from '@/services/api';
+import {
+  getTelecomCapabilities,
+  syncCallDirectoryNumbers,
+} from '@/services/telecomBridge';
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { colors, user, signInLocal, completeOnboarding } = useApp();
+  const {
+    colors,
+    user,
+    trustedPhones,
+    signInLocal,
+    setV2AuthSession,
+    syncTrustedContactsToBackend,
+    completeOnboarding,
+  } = useApp();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState(user?.name ?? '');
   const [identifier, setIdentifier] = useState(user?.identifier ?? '');
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpPhoneE164, setOtpPhoneE164] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpNote, setOtpNote] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [contactsStatus, setContactsStatus] = useState<string | null>(null);
 
   const finish = () => {
     completeOnboarding();
     router.replace('/(tabs)');
+  };
+
+  const handleRequestOtp = async () => {
+    const cleanName = name.trim();
+    const cleanId = identifier.trim();
+    if (!cleanName || !cleanId) {
+      setFormError('Enter your name and phone number to verify with OTP.');
+      return;
+    }
+    const phoneE164 = normalizePhoneE164(cleanId);
+    if (!phoneE164) {
+      setFormError('Enter a valid phone number (e.g., +91 98765 43210), or save locally below.');
+      return;
+    }
+    setFormError(null);
+    setOtpNote(null);
+    setOtpSending(true);
+    try {
+      const res = await requestOtpV2(phoneE164, 'login');
+      setOtpChallengeId(res.challenge_id);
+      setOtpPhoneE164(phoneE164);
+      setOtpCode('');
+      setOtpNote(`6-digit code sent to ${phoneE164} (${res.delivery_status}).`);
+    } catch (err: any) {
+      setFormError(
+        err instanceof ApiError
+          ? err.detail
+          : err?.message || 'Could not reach the Hahlou server. You can continue locally below.',
+      );
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!otpPhoneE164) return;
+    const cleanCode = otpCode.trim();
+    if (cleanCode.length < 4) {
+      setFormError('Enter the verification code sent to your phone.');
+      return;
+    }
+    const cleanName = name.trim() || otpPhoneE164;
+    setFormError(null);
+    setOtpVerifying(true);
+    try {
+      const tokenRes = await verifyOtpV2({
+        challengeId: otpChallengeId ?? undefined,
+        phoneE164: otpPhoneE164,
+        code: cleanCode,
+        platform: Platform.OS,
+        deviceFingerprint: `hahlou-${Platform.OS}-primary`,
+      });
+      await setV2AuthSession(
+        {
+          accessToken: tokenRes.access_token,
+          refreshToken: tokenRes.refresh_token,
+          userId: tokenRes.user_id,
+          deviceId: tokenRes.device_id,
+          expiresAt: Date.now() + tokenRes.expires_in_s * 1000,
+        },
+        {
+          name: cleanName,
+          identifier: otpPhoneE164,
+          createdAt: new Date().toISOString(),
+        },
+      );
+      if (name.trim()) {
+        await updateMeV2(name.trim()).catch(() => {});
+      }
+      await syncTrustedContactsToBackend().catch(() => {});
+      setOtpChallengeId(null);
+      setOtpPhoneE164(null);
+      setOtpNote(null);
+      setStep(3);
+    } catch (err: any) {
+      setFormError(
+        err instanceof ApiError
+          ? err.detail
+          : err?.message || 'Invalid or expired code.',
+      );
+    } finally {
+      setOtpVerifying(false);
+    }
   };
 
   const handleAccountContinue = () => {
@@ -59,6 +167,17 @@ export default function OnboardingScreen() {
       if (!res.granted) {
         setContactsStatus('Permission declined — you can enable contacts anytime in Settings.');
         return;
+      }
+      if (getTelecomCapabilities().nativeModuleAvailable && trustedPhones.length > 0) {
+        const syncEntries = trustedPhones
+          .map((p) => normalizePhoneE164(p))
+          .filter((p): p is string => Boolean(p))
+          .map((phoneE164) => ({
+            phoneE164,
+            label: 'Hahlou Trusted',
+            action: 'allow' as const,
+          }));
+        await syncCallDirectoryNumbers(syncEntries).catch(() => {});
       }
       setContactsStatus(`All set — ${res.contacts.length} contacts are ready in your Contacts tab.`);
     } catch (err: any) {
@@ -159,7 +278,7 @@ export default function OnboardingScreen() {
                 Set up your profile
               </Text>
               <Text style={[styles.bodyCopy, { color: colors.onSurfaceVariant }]}>
-                Stored locally on this device so your experience stays personal.
+                Verify your phone via OTP to sync trusted callers and call sessions, or continue locally on this device.
               </Text>
             </View>
 
@@ -190,7 +309,15 @@ export default function OnboardingScreen() {
                 </Text>
                 <TextInput
                   value={identifier}
-                  onChangeText={setIdentifier}
+                  onChangeText={(text) => {
+                    setIdentifier(text);
+                    if (otpPhoneE164) {
+                      setOtpPhoneE164(null);
+                      setOtpChallengeId(null);
+                      setOtpCode('');
+                      setOtpNote(null);
+                    }
+                  }}
                   placeholder="e.g., +91 98765 43210"
                   placeholderTextColor={colors.onSurfaceVariant}
                   autoCapitalize="none"
@@ -205,6 +332,34 @@ export default function OnboardingScreen() {
                 />
               </View>
 
+              {otpPhoneE164 ? (
+                <View style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.onSurface }]}>
+                    Verification code
+                  </Text>
+                  <TextInput
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    placeholder="6-digit OTP"
+                    placeholderTextColor={colors.onSurfaceVariant}
+                    keyboardType="number-pad"
+                    maxLength={8}
+                    style={[
+                      styles.tonalInput,
+                      {
+                        color: colors.onSurface,
+                        backgroundColor: colors.surfaceContainer,
+                      },
+                    ]}
+                  />
+                  {otpNote ? (
+                    <Text style={[styles.smallCopy, { color: colors.primary }]}>
+                      {otpNote}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
               {formError ? (
                 <Text style={[styles.errorText, { color: colors.error }]}>
                   {formError}
@@ -213,30 +368,96 @@ export default function OnboardingScreen() {
             </View>
 
             <View style={styles.actions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleAccountContinue}
-                style={({ pressed }) => [
-                  styles.primaryPill,
-                  { backgroundColor: colors.primary, opacity: pressed ? 0.88 : 1 },
-                ]}
-              >
-                <Text style={[styles.primaryPillText, { color: colors.onPrimary }]}>
-                  Save & continue
-                </Text>
-              </Pressable>
+              {otpPhoneE164 ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={otpVerifying}
+                    onPress={handleVerifyOtp}
+                    style={({ pressed }) => [
+                      styles.primaryPill,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity: otpVerifying ? 0.65 : pressed ? 0.88 : 1,
+                      },
+                    ]}
+                  >
+                    {otpVerifying ? (
+                      <ActivityIndicator color={colors.onPrimary} />
+                    ) : (
+                      <Text style={[styles.primaryPillText, { color: colors.onPrimary }]}>
+                        Verify & sign in
+                      </Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={otpSending}
+                    onPress={handleRequestOtp}
+                    style={({ pressed }) => [
+                      styles.secondaryPill,
+                      {
+                        backgroundColor: colors.surfaceContainer,
+                        opacity: otpSending ? 0.65 : pressed ? 0.84 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.secondaryPillText, { color: colors.onSurface }]}>
+                      {otpSending ? 'Sending…' : 'Resend OTP'}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={otpSending}
+                    onPress={handleRequestOtp}
+                    style={({ pressed }) => [
+                      styles.primaryPill,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity: otpSending ? 0.65 : pressed ? 0.88 : 1,
+                      },
+                    ]}
+                  >
+                    {otpSending ? (
+                      <ActivityIndicator color={colors.onPrimary} />
+                    ) : (
+                      <Text style={[styles.primaryPillText, { color: colors.onPrimary }]}>
+                        Verify phone with OTP
+                      </Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleAccountContinue}
+                    style={({ pressed }) => [
+                      styles.secondaryPill,
+                      {
+                        backgroundColor: colors.surfaceContainer,
+                        opacity: pressed ? 0.84 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.secondaryPillText, { color: colors.onSurface }]}>
+                      Save locally & continue
+                    </Text>
+                  </Pressable>
+                </>
+              )}
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setStep(3)}
                 style={({ pressed }) => [
                   styles.secondaryPill,
                   {
-                    backgroundColor: colors.surfaceContainer,
+                    backgroundColor: colors.surfaceLow,
                     opacity: pressed ? 0.84 : 1,
                   },
                 ]}
               >
-                <Text style={[styles.secondaryPillText, { color: colors.onSurface }]}>
+                <Text style={[styles.secondaryPillText, { color: colors.onSurfaceVariant }]}>
                   Continue as guest
                 </Text>
               </Pressable>

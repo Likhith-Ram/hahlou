@@ -28,10 +28,14 @@ import {
   ApiError,
   checkHealth,
   getHistory,
+  getMyScansV2,
+  listTelecomSessionsV2,
   mapEntryToTier,
   tierLabel,
   type HistoryEntry,
   type InterventionTier,
+  type ScanHistoryItemV2,
+  type TelephonySessionReadV2,
 } from '@/services/api';
 
 type FilterKind = 'all' | 'calls' | 'scans' | 'flagged';
@@ -101,7 +105,14 @@ function formatDayTime(d: Date): string {
 
 export default function RecentsScreen() {
   const router = useRouter();
-  const { colors, resolvedTheme, hasSeenOnboarding, callSessions, user } = useApp();
+  const {
+    colors,
+    resolvedTheme,
+    hasSeenOnboarding,
+    callSessions,
+    user,
+    isAuthenticatedV2,
+  } = useApp();
   const isDark = resolvedTheme === 'dark';
 
   const warnBg = isDark ? '#3A2E14' : '#FEF7E0';
@@ -110,6 +121,8 @@ export default function RecentsScreen() {
   const dangerFg = isDark ? '#F2B8B5' : '#B3261E';
 
   const [scans, setScans] = useState<HistoryEntry[]>([]);
+  const [v2Scans, setV2Scans] = useState<ScanHistoryItemV2[]>([]);
+  const [v2Sessions, setV2Sessions] = useState<TelephonySessionReadV2[]>([]);
   const [offline, setOffline] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -118,20 +131,43 @@ export default function RecentsScreen() {
 
   const loadFeed = useCallback(async () => {
     try {
-      const [healthResult, histResult] = await Promise.allSettled([
-        checkHealth(),
-        getHistory(50, 0),
-      ]);
-
-      if (healthResult.status === 'rejected') {
+      const healthRes = await checkHealth().catch(() => null);
+      if (!healthRes) {
         setOffline(true);
         setHistoryError(null);
         return;
       }
-
       setOffline(false);
+
+      if (isAuthenticatedV2) {
+        const [scansRes, sessionsRes] = await Promise.allSettled([
+          getMyScansV2(50),
+          listTelecomSessionsV2(30, 0),
+        ]);
+        if (scansRes.status === 'fulfilled') {
+          setV2Scans(scansRes.value.items);
+          setScans([]);
+          setHistoryError(null);
+        } else {
+          const err = scansRes.reason;
+          setHistoryError(
+            err instanceof ApiError ? err.detail : 'Could not load scan history.',
+          );
+        }
+        if (sessionsRes.status === 'fulfilled') {
+          setV2Sessions(sessionsRes.value);
+        }
+        return;
+      }
+
+      const histResult = await getHistory(50, 0).then(
+        (val) => ({ status: 'fulfilled' as const, value: val }),
+        (reason) => ({ status: 'rejected' as const, reason }),
+      );
       if (histResult.status === 'fulfilled') {
         setScans(histResult.value.entries);
+        setV2Scans([]);
+        setV2Sessions([]);
         setHistoryError(null);
       } else {
         const err = histResult.reason;
@@ -146,7 +182,7 @@ export default function RecentsScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [isAuthenticatedV2]);
 
   useFocusEffect(
     useCallback(() => {
@@ -198,7 +234,61 @@ export default function RecentsScreen() {
       };
     });
 
-    const merged = [...fromCalls, ...fromScans].sort(
+    const fromV2Sessions: FeedItem[] = v2Sessions.map((s) => {
+      const d = s.started_at ? new Date(s.started_at) : null;
+      const dayTime = d ? formatDayTime(d) : '';
+      const status = s.session_status.toLowerCase();
+      const tier: InterventionTier =
+        status === 'terminated'
+          ? 'INTERVENE'
+          : status === 'challenged'
+            ? 'CHALLENGE'
+            : 'MONITOR';
+      return {
+        id: `tele-${s.id}`,
+        kind: 'call',
+        title: s.claimed_identity || s.caller_phone || 'Screened call',
+        subtitle: dayTime ? `${dayTime} · ${s.session_status}` : s.session_status,
+        phone: s.caller_phone || undefined,
+        timestampMs: d && !Number.isNaN(d.getTime()) ? d.getTime() : 0,
+        timestampLabel:
+          d && !Number.isNaN(d.getTime())
+            ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '',
+        score: status === 'terminated' ? 85 : status === 'challenged' ? 55 : 15,
+        tier,
+        verdict: `Session ${s.session_status}`,
+      };
+    });
+
+    const fromV2Scans: FeedItem[] = v2Scans.map((s) => {
+      const d = s.scanned_at ? new Date(s.scanned_at) : null;
+      const score = Math.round(s.impersonation_risk_score);
+      const v = s.verdict.toLowerCase();
+      const tier: InterventionTier =
+        v === 'synthetic_clone' || score >= 80
+          ? 'INTERVENE'
+          : v === 'suspicious' || score >= 40
+            ? 'CHALLENGE'
+            : 'MONITOR';
+      const dayLabel =
+        d && !Number.isNaN(d.getTime())
+          ? d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+          : '';
+      return {
+        id: `v2scan-${s.id}`,
+        kind: 'scan',
+        title: `scan_${s.id.slice(0, 8)}`,
+        subtitle: dayLabel ? `${dayLabel} · ${s.language || 'Audio scan'}` : 'Audio scan',
+        timestampMs: d && !Number.isNaN(d.getTime()) ? d.getTime() : 0,
+        timestampLabel: dayLabel,
+        score,
+        tier,
+        verdict: s.verdict,
+      };
+    });
+
+    const merged = [...fromCalls, ...fromV2Sessions, ...fromV2Scans, ...fromScans].sort(
       (a, b) => b.timestampMs - a.timestampMs,
     );
 
@@ -218,7 +308,7 @@ export default function RecentsScreen() {
         item.verdict.toLowerCase().includes(q)
       );
     });
-  }, [callSessions, scans, filter, query]);
+  }, [callSessions, v2Sessions, v2Scans, scans, filter, query]);
 
   if (!hasSeenOnboarding) {
     return <Redirect href="/onboarding" />;

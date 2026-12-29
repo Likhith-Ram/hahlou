@@ -10,8 +10,11 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -20,11 +23,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-import { useApp } from '@/context/AppContext';
+import { normalizePhoneE164, useApp } from '@/context/AppContext';
 import {
   ApiError,
   detectAudio,
+  requestOtpV2,
   sendCallerOtp,
+  verifyCallerChallengeOtpV2,
   type DetectionResult,
   type InterventionTier,
 } from '@/services/api';
@@ -114,18 +119,27 @@ function CheckCircleIcon({ color }: { color: string }) {
 }
 
 export default function AnalyzeScreen() {
-  const { colors, resolvedTheme } = useApp();
+  const {
+    colors,
+    resolvedTheme,
+    isTrustedPhone,
+    trustedPhones,
+    isAuthenticatedV2,
+    detectionLanguage,
+  } = useApp();
   const isDark = resolvedTheme === 'dark';
 
-  const callGreen = isDark ? '#6DD58C' : '#146C2E';
+  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
   const safeSoftBg = isDark ? '#142B1E' : '#E6F4EA';
-  const dangerSoftBg = isDark ? '#411818' : '#FCE8E6';
-  const warnSoftBg = isDark ? '#3A2E14' : '#FEF7E0';
+  const dangerSoftBg = colors.dangerContainer ?? (isDark ? '#411818' : '#FCE8E6');
+  const warnSoftBg = colors.warnContainer ?? (isDark ? '#3A2E14' : '#FEF7E0');
 
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [transcript, setTranscript] = useState('');
   const [callerPhone, setCallerPhone] = useState('');
   const [showOtpInput, setShowOtpInput] = useState(false);
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
   const [otpSending, setOtpSending] = useState(false);
   const [otpMessage, setOtpMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -172,11 +186,22 @@ export default function AnalyzeScreen() {
     setError(null);
     setOtpMessage(null);
     try {
+      const cleanCaller = callerPhone.trim();
       const res = await detectAudio(
         selectedFile.uri,
         selectedFile.name,
         selectedFile.mimeType,
         transcript,
+        true,
+        {
+          language: detectionLanguage,
+          ...(cleanCaller
+            ? {
+                callerPhone: cleanCaller,
+                callerIsTrusted: isTrustedPhone(cleanCaller),
+              }
+            : {}),
+        },
       );
       setResult(res);
     } catch (err: any) {
@@ -190,30 +215,46 @@ export default function AnalyzeScreen() {
     }
   };
 
-  const handleFlagAndBlock = () => {
-    Alert.alert(
-      'Flag & block caller',
-      'This voice note shows strong signs of AI generation. Do not share OTPs, bank details, or money. You can also warn a trusted contact to double-check.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Flag as AI scam',
-          style: 'destructive',
-          onPress: () =>
-            Alert.alert(
-              'Flagged',
-              'Marked locally as a suspected AI voice. Block the number in your Phone app if needed.',
-            ),
-        },
-      ],
-    );
+  const handleShareWarning = async () => {
+    const scoreText = scorePct !== null ? `${scorePct}/100 risk` : 'suspected AI voice';
+    const msg = `Hahlou warning: Voice note "${selectedFile?.name || 'clip'}" scored ${scoreText}. Do not share OTPs or send money without direct verification.`;
+    try {
+      await Share.share({ message: msg });
+    } catch {
+      setOtpMessage(msg);
+    }
   };
 
   const handleWarnContact = () => {
-    Alert.alert(
-      'Warn trusted contact',
-      'Call or message a trusted family member or friend directly before taking any action requested in this voice note.',
-    );
+    const scoreText = scorePct !== null ? `${scorePct}/100 risk` : 'suspected AI voice';
+    const warningMsg = `Hahlou warning: I checked a suspicious voice note (${scoreText}). Please verify before acting on any urgent request.`;
+    const primaryTrusted = trustedPhones[0];
+    if (Platform.OS === 'web') {
+      Share.share({ message: warningMsg }).catch(() => {
+        setOtpMessage(warningMsg);
+      });
+      return;
+    }
+    if (primaryTrusted) {
+      Alert.alert(
+        'Warn trusted contact',
+        `Contact ${primaryTrusted} or share this warning.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: `Call ${primaryTrusted}`,
+            onPress: () => Linking.openURL(`tel:${primaryTrusted}`).catch(() => {}),
+          },
+          {
+            text: 'Send SMS',
+            onPress: () =>
+              Linking.openURL(`sms:${primaryTrusted}?body=${encodeURIComponent(warningMsg)}`).catch(() => {}),
+          },
+        ],
+      );
+    } else {
+      Share.share({ message: warningMsg }).catch(() => {});
+    }
   };
 
   const handleOtpChallenge = async () => {
@@ -230,10 +271,40 @@ export default function AnalyzeScreen() {
     setOtpSending(true);
     setOtpMessage(null);
     try {
-      await sendCallerOtp(phone);
-      setOtpMessage('Verification check logged on your server (demo SMS mode).');
+      const phoneE164 = normalizePhoneE164(phone);
+      if (isAuthenticatedV2 && phoneE164) {
+        const res = await requestOtpV2(phoneE164, 'caller_challenge');
+        setOtpChallengeId(res.challenge_id);
+        setOtpMessage(`Verification challenge sent to ${phoneE164} (${res.delivery_status}).`);
+      } else {
+        await sendCallerOtp(phone);
+        setOtpMessage('Verification check logged on your server (demo SMS mode).');
+      }
     } catch (err: any) {
       setOtpMessage(err instanceof ApiError ? err.detail : 'Could not send check right now.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyChallengeOtp = async () => {
+    const phoneE164 = normalizePhoneE164(callerPhone.trim());
+    if (!phoneE164 || otpCode.trim().length < 4) {
+      setOtpMessage('Enter the caller phone and verification code first.');
+      return;
+    }
+    setOtpSending(true);
+    try {
+      await verifyCallerChallengeOtpV2({
+        challengeId: otpChallengeId ?? undefined,
+        phoneE164,
+        code: otpCode.trim(),
+      });
+      setOtpChallengeId(null);
+      setOtpCode('');
+      setOtpMessage('Caller verification confirmed.');
+    } catch (err: any) {
+      setOtpMessage(err instanceof ApiError ? err.detail : 'Invalid or expired code.');
     } finally {
       setOtpSending(false);
     }
@@ -397,7 +468,7 @@ export default function AnalyzeScreen() {
           <View style={styles.alertActions}>
             <Pressable
               accessibilityRole="button"
-              onPress={handleFlagAndBlock}
+              onPress={handleShareWarning}
               style={({ pressed }) => [
                 styles.redAlertBtn,
                 { backgroundColor: colors.error, opacity: pressed ? 0.88 : 1 },
@@ -405,7 +476,7 @@ export default function AnalyzeScreen() {
             >
               <AlertIcon color={colors.onError} />
               <Text style={[styles.redAlertBtnText, { color: colors.onError }]}>
-                AI voice detected — Flag & block
+                AI voice detected — Share scam alert
               </Text>
             </Pressable>
 
@@ -549,20 +620,51 @@ export default function AnalyzeScreen() {
             </Pressable>
 
             {showOtpInput ? (
-              <TextInput
-                value={callerPhone}
-                onChangeText={setCallerPhone}
-                placeholder="+91 98204 11892"
-                placeholderTextColor={colors.onSurfaceVariant}
-                keyboardType="phone-pad"
-                style={[
-                  styles.tonalInput,
-                  {
-                    color: colors.onSurface,
-                    backgroundColor: colors.surfaceContainer,
-                  },
-                ]}
-              />
+              <>
+                <TextInput
+                  value={callerPhone}
+                  onChangeText={setCallerPhone}
+                  placeholder="+91 98204 11892"
+                  placeholderTextColor={colors.onSurfaceVariant}
+                  keyboardType="phone-pad"
+                  style={[
+                    styles.tonalInput,
+                    {
+                      color: colors.onSurface,
+                      backgroundColor: colors.surfaceContainer,
+                    },
+                  ]}
+                />
+                {otpChallengeId ? (
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={otpCode}
+                      onChangeText={setOtpCode}
+                      placeholder="6-digit code"
+                      placeholderTextColor={colors.onSurfaceVariant}
+                      keyboardType="number-pad"
+                      style={[
+                        styles.tonalInput,
+                        {
+                          flex: 1,
+                          color: colors.onSurface,
+                          backgroundColor: colors.surfaceContainer,
+                        },
+                      ]}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={otpSending}
+                      onPress={handleVerifyChallengeOtp}
+                      style={[styles.chip, { backgroundColor: colors.primaryContainer }]}
+                    >
+                      <Text style={[styles.chipText, { color: colors.primary }]}>
+                        Verify
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
             ) : null}
 
             {otpMessage ? (

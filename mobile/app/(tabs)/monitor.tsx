@@ -18,9 +18,11 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -29,17 +31,34 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-import { useApp } from '@/context/AppContext';
+import { normalizePhoneE164, useApp } from '@/context/AppContext';
 import {
+  API_KEY,
   ApiError,
   analyzeContext,
+  createStreamTicketV2,
   detectAudio,
+  getApiBaseUrl,
+  lookupReputationV2,
+  triggerSessionActionV2,
   type FusedAssessment,
   type InterventionTier,
+  type ReputationLookupResponseV2,
 } from '@/services/api';
+import {
+  getTelecomCapabilities,
+  startNativePcmStream,
+} from '@/services/telecomBridge';
 
 const CHUNK_DURATION_MS = 3000;
 const CHECK_WINDOW_SEC = 15;
+
+const QUICK_SCAM_CUES = [
+  { label: 'Asked for OTP', phrase: 'Caller asked for my 6-digit OTP or PIN.' },
+  { label: 'Urgent transfer', phrase: 'Caller demanded an urgent money transfer.' },
+  { label: 'Police / bank claim', phrase: 'Caller claimed to be police, CBI, or bank fraud team.' },
+  { label: 'Remote app', phrase: 'Caller asked me to install AnyDesk or screen-share.' },
+];
 
 const WAV_RECORDING_OPTIONS: RecordingOptions = {
   isMeteringEnabled: false,
@@ -72,6 +91,34 @@ function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64Pcm16ToFloat32Buffer(b64: string): ArrayBuffer {
+  const clean = b64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const padLen = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const byteLen = Math.floor((clean.length * 3) / 4) - padLen;
+  const bytes = new Uint8Array(Math.max(0, byteLen));
+  let outIdx = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = B64_CHARS.indexOf(clean[i]);
+    const c2 = B64_CHARS.indexOf(clean[i + 1]);
+    const c3 = clean[i + 2] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 2]);
+    const c4 = clean[i + 3] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 3]);
+    if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) break;
+    const triple = (c1 << 18) | (c2 << 12) | (c3 << 6) | c4;
+    if (outIdx < bytes.length) bytes[outIdx++] = (triple >> 16) & 0xff;
+    if (outIdx < bytes.length) bytes[outIdx++] = (triple >> 8) & 0xff;
+    if (outIdx < bytes.length) bytes[outIdx++] = triple & 0xff;
+  }
+  const sampleCount = Math.floor(bytes.length / 2);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+  const f32 = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    f32[i] = view.getInt16(i * 2, true) / 32768.0;
+  }
+  return f32.buffer;
 }
 
 function BackIcon({ color }: { color: string }) {
@@ -138,17 +185,27 @@ function PhoneOffIcon({ color }: { color: string }) {
 
 export default function MonitorScreen() {
   const router = useRouter();
-  const { colors, resolvedTheme, addCallSession } = useApp();
+  const {
+    colors,
+    resolvedTheme,
+    addCallSession,
+    isTrustedPhone,
+    trustedPhones,
+    isAuthenticatedV2,
+    detectionLanguage,
+  } = useApp();
   const isDark = resolvedTheme === 'dark';
-  const params = useLocalSearchParams<{ name?: string; number?: string }>();
+  const params = useLocalSearchParams<{ name?: string; number?: string; sessionId?: string }>();
 
-  const callGreen = isDark ? '#6DD58C' : '#146C2E';
+  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
   const safeSoftBg = isDark ? '#142B1E' : '#E6F4EA';
-  const dangerSoftBg = isDark ? '#411818' : '#FCE8E6';
-  const warnSoftBg = isDark ? '#3A2E14' : '#FEF7E0';
+  const dangerSoftBg = colors.dangerContainer ?? (isDark ? '#411818' : '#FCE8E6');
+  const warnSoftBg = colors.warnContainer ?? (isDark ? '#3A2E14' : '#FEF7E0');
 
   const calleeName = params.name?.trim() || '';
   const calleeNumber = params.number?.trim() || '';
+  const activeSessionId = params.sessionId?.trim() || '';
+  const callerIsTrusted = calleeNumber ? isTrustedPhone(calleeNumber) : undefined;
 
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -156,9 +213,11 @@ export default function MonitorScreen() {
   const [latestScore, setLatestScore] = useState<number>(0);
   const [latestProbAi, setLatestProbAi] = useState<number>(0);
   const [latestAssessment, setLatestAssessment] = useState<FusedAssessment | null>(null);
+  const [reputation, setReputation] = useState<ReputationLookupResponseV2 | null>(null);
   const [transcript, setTranscript] = useState('');
   const [platformNote, setPlatformNote] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const recorder = useAudioRecorder(WAV_RECORDING_OPTIONS);
   const isMountedRef = useRef(true);
@@ -171,6 +230,8 @@ export default function MonitorScreen() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<string | null>(null);
   const lastAudioUriRef = useRef<string | null>(null);
+  const nativeStreamStopRef = useRef<(() => Promise<void>) | null>(null);
+  const eventWsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     transcriptRef.current = transcript;
@@ -181,6 +242,23 @@ export default function MonitorScreen() {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (nativeStreamStopRef.current) {
+      const stopFn = nativeStreamStopRef.current;
+      nativeStreamStopRef.current = null;
+      try {
+        await stopFn();
+      } catch {
+        // Ignore native stop errors
+      }
+    }
+    if (eventWsRef.current) {
+      try {
+        eventWsRef.current.close();
+      } catch {
+        // Ignore WS close errors
+      }
+      eventWsRef.current = null;
+    }
     try {
       if (recorder.isRecording) {
         await recorder.stop();
@@ -189,6 +267,63 @@ export default function MonitorScreen() {
       // Recorder may already be stopped
     }
   }, [recorder]);
+
+  useEffect(() => {
+    if (!isAuthenticatedV2 || !calleeNumber) {
+      setReputation(null);
+      return;
+    }
+    const phoneE164 = normalizePhoneE164(calleeNumber);
+    if (!phoneE164) return;
+    let active = true;
+    lookupReputationV2(phoneE164)
+      .then((rep) => {
+        if (active) setReputation(rep);
+      })
+      .catch(() => {
+        // Non-fatal reputation lookup failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [calleeNumber, isAuthenticatedV2]);
+
+  useEffect(() => {
+    if (!activeSessionId || !isAuthenticatedV2) return;
+    let active = true;
+    createStreamTicketV2()
+      .then((ticketRes) => {
+        if (!active) return;
+        const wsBase = getApiBaseUrl().replace(/^http/i, 'ws');
+        const ws = new WebSocket(
+          `${wsBase}/v2/telecom/sessions/${encodeURIComponent(activeSessionId)}/events?ticket=${encodeURIComponent(ticketRes.ticket)}`,
+        );
+        eventWsRef.current = ws;
+        ws.onmessage = (evt) => {
+          try {
+            const payload = JSON.parse(String(evt.data));
+            if (typeof payload.overall_risk_pct === 'number') {
+              setLatestScore(Math.round(payload.overall_risk_pct));
+            }
+            if (typeof payload.transcript === 'string' && payload.transcript.trim()) {
+              setTranscript(payload.transcript);
+            }
+          } catch {
+            // Ignore malformed event payloads
+          }
+        };
+      })
+      .catch(() => {
+        // Live session WS optional
+      });
+    return () => {
+      active = false;
+      if (eventWsRef.current) {
+        eventWsRef.current.close();
+        eventWsRef.current = null;
+      }
+    };
+  }, [activeSessionId, isAuthenticatedV2]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -271,6 +406,13 @@ export default function MonitorScreen() {
       : latestAssessment?.alert_title ||
         (isFlaggedAi ? 'AI voice alert triggered' : 'Voice sounded natural');
 
+    if (activeSessionId && isAuthenticatedV2) {
+      triggerSessionActionV2(activeSessionId, {
+        action: isFlaggedAi ? 'block_call' : 'mark_cleared',
+        reason: savedAlertTitle,
+      }).catch(() => {});
+    }
+
     const sessionId = `call_${Date.now()}`;
     addCallSession({
       id: sessionId,
@@ -295,12 +437,14 @@ export default function MonitorScreen() {
       params: { sessionId },
     });
   }, [
+    activeSessionId,
     addCallSession,
     calleeName,
     calleeNumber,
     chunksAnalyzed,
     cleanupRecorder,
     elapsedSec,
+    isAuthenticatedV2,
     isFlaggedAi,
     latestAssessment,
     latestScore,
@@ -345,6 +489,12 @@ export default function MonitorScreen() {
           'audio/wav',
           transcriptRef.current,
           false,
+          {
+            callerPhone: calleeNumber || undefined,
+            callerIsTrusted,
+            sessionId: activeSessionId || undefined,
+            language: detectionLanguage,
+          },
         );
         if (!isSessionActive()) break;
         chunksAnalyzedRef.current += 1;
@@ -410,13 +560,70 @@ export default function MonitorScreen() {
     // Run context check immediately if user already typed a phrase.
     const initialTranscript = transcriptRef.current.trim();
     if (initialTranscript) {
-      analyzeContext(initialTranscript, 'caller', 0)
+      analyzeContext(initialTranscript, 'caller', 0, {
+        callerPhone: calleeNumber || undefined,
+        callerIsTrusted,
+        sessionId: activeSessionId || undefined,
+      })
         .then((ctx) => {
           if (!isSessionActive() || chunksAnalyzedRef.current > 0) return;
           setLatestAssessment(ctx.fused_assessment);
           setLatestScore(Math.round(ctx.fused_assessment.overall_risk_pct));
         })
         .catch(() => {});
+    }
+
+    const caps = getTelecomCapabilities();
+    if (Platform.OS === 'android' && caps.supportsLivePcmStream) {
+      try {
+        const perm = await requestRecordingPermissionsAsync();
+        if (!isSessionActive()) return;
+        if (perm.granted) {
+          const ticketRes = isAuthenticatedV2 ? await createStreamTicketV2().catch(() => null) : null;
+          if (!isSessionActive()) return;
+          const wsBase = getApiBaseUrl().replace(/^http/i, 'ws');
+          const wsUrl = ticketRes?.ticket
+            ? `${wsBase}/stream?ticket=${encodeURIComponent(ticketRes.ticket)}`
+            : `${wsBase}/stream`;
+          const ws = new WebSocket(wsUrl);
+          eventWsRef.current = ws;
+          ws.onopen = () => {
+            if (!ticketRes?.ticket) {
+              ws.send(API_KEY || '');
+            }
+            ws.send(JSON.stringify({
+              type: 'config',
+              caller_is_trusted: callerIsTrusted,
+              codec_profile: 'telephony_8k',
+            }));
+          };
+          ws.onmessage = (evt) => {
+            try {
+              const payload = JSON.parse(String(evt.data));
+              if (payload.type === 'audio_window' && typeof payload.overall_risk_pct === 'number') {
+                chunksAnalyzedRef.current += 1;
+                setChunksAnalyzed((prev) => prev + 1);
+                setLatestProbAi(Number(payload.prob_ai ?? 0));
+                setLatestScore(Math.round(payload.overall_risk_pct));
+              }
+            } catch {
+              // Ignore
+            }
+          };
+          const stopNative = await startNativePcmStream((b64) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              const f32Buf = decodeBase64Pcm16ToFloat32Buffer(b64);
+              if (f32Buf.byteLength >= 4) {
+                ws.send(f32Buf);
+              }
+            }
+          });
+          nativeStreamStopRef.current = stopNative;
+          return;
+        }
+      } catch {
+        // Fall through to phrase check note if native stream unavailable
+      }
     }
 
     if (Platform.OS === 'android' || Platform.OS === 'web') {
@@ -445,17 +652,21 @@ export default function MonitorScreen() {
     }
   };
 
-  const checkTranscriptContext = async () => {
-    const trimmed = transcriptRef.current.trim();
+  const checkTranscriptContext = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? transcriptRef.current).trim();
     if (!trimmed) {
-      setStatusError('Type a short caller phrase first.');
+      setStatusError('Tap a cue or type a short caller phrase first.');
       return;
     }
     const reqGen = sessionGenRef.current;
     const reqChunks = chunksAnalyzedRef.current;
     try {
       setStatusError(null);
-      const ctx = await analyzeContext(trimmed, 'caller', latestProbAiRef.current);
+      const ctx = await analyzeContext(trimmed, 'caller', latestProbAiRef.current, {
+        callerPhone: calleeNumber || undefined,
+        callerIsTrusted,
+        sessionId: activeSessionId || undefined,
+      });
       if (!isMountedRef.current || sessionGenRef.current !== reqGen || chunksAnalyzedRef.current !== reqChunks) {
         return;
       }
@@ -471,11 +682,71 @@ export default function MonitorScreen() {
     }
   };
 
+  const handleQuickCue = (phrase: string) => {
+    const current = transcriptRef.current.trim();
+    const next = current
+      ? current.includes(phrase)
+        ? current
+        : `${current} ${phrase}`
+      : phrase;
+    transcriptRef.current = next;
+    setTranscript(next);
+    checkTranscriptContext(next);
+  };
+
   const handleAlertContact = () => {
-    Alert.alert(
-      'Alert trusted contact',
-      'Call or message a trusted contact directly to verify who is on the line.',
-    );
+    if (activeSessionId && isAuthenticatedV2) {
+      triggerSessionActionV2(activeSessionId, {
+        action: 'alert_trusted_circle',
+        reason: 'User alerted trusted circle from active monitor',
+      })
+        .then(() => {
+          setActionFeedback('Trusted circle alert recorded for this session.');
+        })
+        .catch(() => {});
+    }
+    const warningMsg = `Hahlou warning: I received a suspicious call${calleeNumber ? ` from ${calleeNumber}` : ''} (risk ${latestScore}/100). Verify before sharing OTPs or money.`;
+    const primaryTrusted = trustedPhones[0];
+    if (Platform.OS === 'web') {
+      Share.share({ message: warningMsg }).catch(() => {
+        setActionFeedback(warningMsg);
+      });
+      return;
+    }
+    if (primaryTrusted) {
+      Alert.alert(
+        'Alert trusted contact',
+        `Reach out to ${primaryTrusted} or share this warning.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: `Call ${primaryTrusted}`,
+            onPress: () => Linking.openURL(`tel:${primaryTrusted}`).catch(() => {}),
+          },
+          {
+            text: 'Send SMS',
+            onPress: () =>
+              Linking.openURL(`sms:${primaryTrusted}?body=${encodeURIComponent(warningMsg)}`).catch(() => {}),
+          },
+        ],
+      );
+    } else {
+      Share.share({ message: warningMsg }).catch(() => {});
+    }
+  };
+
+  const handleChallengeOtp = async () => {
+    if (!activeSessionId || !isAuthenticatedV2) return;
+    try {
+      setStatusError(null);
+      await triggerSessionActionV2(activeSessionId, {
+        action: 'challenge_otp',
+        target_phone: calleeNumber || undefined,
+      });
+      setActionFeedback('Caller OTP verification challenge triggered.');
+    } catch (err: any) {
+      setStatusError(err instanceof ApiError ? err.detail : 'Could not trigger OTP challenge.');
+    }
   };
 
   const accent = isFlaggedAi
@@ -552,6 +823,43 @@ export default function MonitorScreen() {
           <Text style={[styles.callerNumber, { color: colors.onSurfaceVariant }]}>
             {calleeNumber || '15-second voice & scam phrase check'}
           </Text>
+          {calleeNumber || reputation ? (
+            <View
+              style={[
+                styles.chip,
+                {
+                  backgroundColor:
+                    reputation?.risk_tier === 'high_risk'
+                      ? dangerSoftBg
+                      : callerIsTrusted || reputation?.is_trusted_contact
+                        ? safeSoftBg
+                        : colors.surfaceContainer,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  {
+                    color:
+                      reputation?.risk_tier === 'high_risk'
+                        ? colors.error
+                        : callerIsTrusted || reputation?.is_trusted_contact
+                          ? callGreen
+                          : colors.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {reputation?.risk_tier === 'high_risk'
+                  ? `Flagged caller (${reputation.prior_synthetic_clone_count} prior AI flags)`
+                  : callerIsTrusted || reputation?.is_trusted_contact
+                    ? 'Trusted contact'
+                    : reputation?.risk_tier === 'elevated'
+                      ? 'Elevated caller risk'
+                      : 'Unknown caller'}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* 15-Second Automatic Check Window Card */}
@@ -716,18 +1024,38 @@ export default function MonitorScreen() {
           </View>
         ) : null}
 
-        {/* Caller Phrase Context Check */}
+        {/* Caller Phrase & 1-Tap Scam-Cue Context Check */}
         <View style={[styles.card, { backgroundColor: colors.surfaceLow }]}>
           <Text style={[styles.fieldLabel, { color: colors.onSurface }]}>
-            What is the caller saying?
+            Quick scam cues
           </Text>
+          <View style={styles.chipWrap}>
+            {QUICK_SCAM_CUES.map((cue) => (
+              <Pressable
+                key={cue.label}
+                accessibilityRole="button"
+                onPress={() => handleQuickCue(cue.phrase)}
+                style={({ pressed }) => [
+                  styles.chip,
+                  {
+                    backgroundColor: colors.primaryContainer,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.chipText, { color: colors.primary }]}>
+                  + {cue.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           <TextInput
             value={transcript}
             onChangeText={(text) => {
               transcriptRef.current = text;
               setTranscript(text);
             }}
-            placeholder="e.g., Share the 6-digit OTP to unlock your account"
+            placeholder="Or type a short caller phrase…"
             placeholderTextColor={colors.onSurfaceVariant}
             multiline
             style={[
@@ -740,7 +1068,7 @@ export default function MonitorScreen() {
           />
           <Pressable
             accessibilityRole="button"
-            onPress={checkTranscriptContext}
+            onPress={() => checkTranscriptContext()}
             style={({ pressed }) => [
               styles.softPillBtn,
               {
@@ -793,6 +1121,32 @@ export default function MonitorScreen() {
               </Text>
             </Pressable>
           )}
+
+          {activeSessionId && isAuthenticatedV2 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleChallengeOtp}
+              style={({ pressed }) => [
+                styles.secondaryPill,
+                {
+                  backgroundColor: colors.primaryContainer,
+                  opacity: pressed ? 0.84 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.secondaryPillText, { color: colors.primary }]}>
+                Challenge caller with OTP
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {actionFeedback ? (
+            <View style={[styles.noteCard, { backgroundColor: safeSoftBg }]}>
+              <Text style={[styles.noteText, { color: callGreen }]}>
+                {actionFeedback}
+              </Text>
+            </View>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"

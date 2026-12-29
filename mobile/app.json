@@ -8,12 +8,14 @@
     "scheme": "hahlou",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.hahlou.app",
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Hahlou needs microphone access to record audio for AI voice detection."
       }
     },
     "android": {
+      "package": "com.hahlou.app",
       "adaptiveIcon": {
         "backgroundColor": "#131314",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -41,7 +43,8 @@
         }
       ],
       "expo-audio",
-      "expo-asset"
+      "expo-asset",
+      "./plugins/withHahlouTelecom"
     ],
     "experiments": {
       "typedRoutes": true
