@@ -33,7 +33,6 @@ Key architecture decisions
 from __future__ import annotations
 
 import asyncio
-import collections
 import functools
 import json
 import logging
@@ -42,6 +41,7 @@ import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Optional
+from uuid import UUID
 
 import numpy as np
 
@@ -52,6 +52,7 @@ from fastapi import (
     Query,
     Request,
     Response,
+    Security,
     UploadFile,
     File,
     Form,
@@ -64,12 +65,30 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.core.auth import (
+    AuthContext,
+    InvalidTokenError,
+    consume_ws_ticket,
+    decode_access_token,
+    get_current_user,
+    get_optional_user,
+)
 from api.core.database import _ensure_sqlite_schema, get_db
-from api.dependencies import get_session, init_model, is_model_loaded, get_model_error, get_uptime
+from api.core.phone import try_normalize_phone_e164
+from api.core.rate_limit import (
+    extract_client_ip,
+    get_rate_limiter,
+    get_stream_tracker,
+)
+from api.dependencies import get_session, init_model, is_model_loaded
 from api.models.models import AudioScan, Verdict
 from api.repositories.scan_repository import ScanRepository
-from api.routes import otp, users
-from api.security import require_api_key, verify_api_key_value
+from api.repositories.telecom_repository import TelephonySessionRepository
+from api.repositories.user_repository import UserRepository
+from api.routes import auth_v2, health, me_v2, otp, telecom_v2, users
+from api.schemas import WsTicketResponseV2
+from api.security import _api_key_header, require_api_key, verify_api_key_value
+from src.audio_io import FFMPEG_CONTAINER_EXTS, has_ffmpeg_decoder
 from src.config import CALIBRATION_PATH
 from src.features import _decode_audio_bytes
 from src.pipeline import (
@@ -107,51 +126,57 @@ _MAX_WS_TEXT_BYTES: int = int(os.getenv("HAHLOU_MAX_WS_TEXT_BYTES", str(16 * 102
 # Prevents N simultaneous connections from saturating all CPU cores.
 _MAX_CONCURRENT_INFERENCE: int = int(os.getenv("HAHLOU_MAX_CONCURRENT_INFERENCE", "4"))
 
-# ── Rate limiting (MED-01) ───────────────────────────────────────────────────
-# Simple in-process sliding-window rate limiter for /analyze.
+# ── Rate limiting (MED-01 / R3) ──────────────────────────────────────────────
+# Sliding-window rate limiter backed by api/core/rate_limit.py (in-memory or Redis).
 # Default 30 req/min allows 3-second mobile chunk monitoring (20 req/min)
 # without hitting HTTP 429 while still capping runaway loops.
-# For production with multiple workers, use a shared store (Redis + lua script).
 _RATE_LIMIT_MAX_CALLS: int = int(os.getenv("HAHLOU_RATE_LIMIT_MAX", "30"))
 _RATE_LIMIT_WINDOW_S: float = float(os.getenv("HAHLOU_RATE_LIMIT_WINDOW_S", "60.0"))
-_rate_limit_store: dict[str, collections.deque] = {}
-_rate_limit_lock = asyncio.Lock()  # protects the store across concurrent requests
 
 
-async def _check_rate_limit(client_ip: str) -> None:
+async def _enforce_rate_limit(request: Request, bucket_prefix: str) -> None:
+    """Enforce sliding-window rate limits per extracted client IP."""
+    client_ip = extract_client_ip(request)
+    max_calls = int(os.getenv("HAHLOU_RATE_LIMIT_MAX", str(_RATE_LIMIT_MAX_CALLS)))
+    window_s = float(os.getenv("HAHLOU_RATE_LIMIT_WINDOW_S", str(_RATE_LIMIT_WINDOW_S)))
+    await get_rate_limiter().enforce(
+        f"{bucket_prefix}:{client_ip}",
+        max_calls=max_calls,
+        window_s=window_s,
+    )
+
+
+async def _authenticate_analysis_request(
+    api_key: Optional[str] = Security(_api_key_header),
+    auth_ctx: Optional[AuthContext] = Depends(get_optional_user),
+) -> Optional[AuthContext]:
     """
-    Sliding-window rate limiter: raises HTTP 429 if ``client_ip`` has exceeded
-    ``_RATE_LIMIT_MAX_CALLS`` requests in the last ``_RATE_LIMIT_WINDOW_S`` seconds.
-
-    Thread-safety: protected by ``_rate_limit_lock`` (asyncio lock — no overhead
-    on the thread pool since this runs entirely on the event loop).
+    Allow either v1 ``X-API-Key`` or v2 ``Authorization: Bearer <jwt>`` (or both).
     """
-    now = _time.monotonic()
-    async with _rate_limit_lock:
-        # Periodically prune expired entries to prevent unbounded memory growth.
-        stale_ips = [
-            ip for ip, dq in _rate_limit_store.items()
-            if not dq or (now - dq[-1] > _RATE_LIMIT_WINDOW_S)
-        ]
-        for ip in stale_ips:
-            del _rate_limit_store[ip]
+    if api_key is not None:
+        await require_api_key(api_key)
+        return auth_ctx
+    if auth_ctx is not None:
+        return auth_ctx
+    await require_api_key(None)
+    return None
 
-        if client_ip not in _rate_limit_store:
-            _rate_limit_store[client_ip] = collections.deque()
-        window = _rate_limit_store[client_ip]
-        # Evict timestamps outside the sliding window.
-        while window and now - window[0] > _RATE_LIMIT_WINDOW_S:
-            window.popleft()
-        if len(window) >= _RATE_LIMIT_MAX_CALLS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    f"Rate limit exceeded. Maximum {_RATE_LIMIT_MAX_CALLS} requests "
-                    f"per {int(_RATE_LIMIT_WINDOW_S)}s per client."
-                ),
-                headers={"Retry-After": str(int(_RATE_LIMIT_WINDOW_S))},
+
+async def _resolve_caller_trusted(
+    caller_is_trusted: Optional[bool],
+    caller_phone: Optional[str],
+    auth_ctx: Optional[AuthContext],
+    db: Optional[AsyncSession],
+) -> Optional[bool]:
+    if caller_is_trusted is not None:
+        return caller_is_trusted
+    if auth_ctx is not None and caller_phone and db is not None:
+        normalized = try_normalize_phone_e164(caller_phone) or caller_phone.strip()
+        if normalized:
+            return await UserRepository(db).is_trusted_phone_for_user(
+                auth_ctx.user_id, normalized
             )
-        window.append(now)
+    return None
 
 
 # ── Executor (module-level, shared across all requests) ───────────────────────
@@ -222,8 +247,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(health.router)
 app.include_router(users.router)
 app.include_router(otp.router)
+app.include_router(auth_v2.router)
+app.include_router(me_v2.router)
+app.include_router(telecom_v2.router)
+
+
+@app.post("/v2/stream/ticket", response_model=WsTicketResponseV2, tags=["auth-v2"])
+async def issue_stream_ticket_alias(
+    ctx: AuthContext = Depends(get_current_user),
+) -> WsTicketResponseV2:
+    """Alias for POST /v2/auth/stream-ticket."""
+    return await auth_v2.create_stream_ticket_v2(ctx=ctx)
 
 
 _context_analyzer = CallContextAnalyzer()
@@ -333,9 +370,12 @@ async def analyze(
     file: UploadFile = File(...),
     transcript: Optional[str] = Form(None),
     persist: bool = Form(True),
+    caller_phone: Optional[str] = Form(None),
+    caller_is_trusted: Optional[bool] = Form(None),
+    session_id: Optional[UUID] = Form(None),
     language: Optional[str] = Query(default="English"),
     db: AsyncSession = Depends(get_db),
-    _: None = Depends(require_api_key),
+    auth_ctx: Optional[AuthContext] = Depends(_authenticate_analysis_request),
 ):
     """
     Upload an audio file (WAV/FLAC/OGG/Opus/MP3) for AI voice detection.
@@ -343,18 +383,27 @@ async def analyze(
     Optionally accepts a 'transcript' parameter for call context analysis.
     Returns verdict, risk band, probability, confidence, context analysis, and fused assessment.
 
-    Requires X-API-Key header.
+    Requires X-API-Key header or Bearer JWT.
     """
-    # ── 0. Rate limiting (MED-01) ──────────────────────────────────────────
-    # Use the direct socket peer IP so clients cannot spoof X-Forwarded-For
-    # to bypass rate limits or bloat the rate-limit store.
-    client_ip = request.client.host if request.client else "unknown"
-    await _check_rate_limit(client_ip)
+    # ── 0. Rate limiting (MED-01 / R3) ─────────────────────────────────────
+    await _enforce_rate_limit(request, "analyze")
+
+    if auth_ctx is not None and session_id is not None and db is not None:
+        existing_sess = await TelephonySessionRepository(db).get_session_by_id(session_id)
+        if (
+            existing_sess is not None
+            and existing_sess.user_id is not None
+            and existing_sess.user_id != auth_ctx.user_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Telephony session not found.",
+            )
 
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     ext = file.filename.rsplit(".", 1)[-1].lower() if (file.filename and "." in file.filename) else "wav"
     decodable_exts = {"wav", "mp3", "ogg", "flac", "opus"}
-    unsupported_codec_exts = {"m4a", "aac", "webm", "weba"}
+    unsupported_codec_exts = set(FFMPEG_CONTAINER_EXTS)
 
     # Flexible audio content-type check: reject explicitly non-audio MIME types
     # even when disguised with a .wav extension.
@@ -369,15 +418,15 @@ async def analyze(
         )
 
     if ext in unsupported_codec_exts:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=(
-                f"'.{ext}' requires ffmpeg/AAC decoding and is not supported yet. "
-                "Please upload WAV, FLAC, OGG, Opus, or MP3."
-            ),
-        )
-
-    if ext not in decodable_exts:
+        if not has_ffmpeg_decoder():
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=(
+                    f"'.{ext}' requires ffmpeg/AAC decoding and is not supported yet. "
+                    "Please upload WAV, FLAC, OGG, Opus, or MP3."
+                ),
+            )
+    elif ext not in decodable_exts:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=f"Unsupported file extension '.{ext}'.",
@@ -426,7 +475,14 @@ async def analyze(
 
     # ── 4. Call Context & Threat Intelligence Layer ────────────────────────
     ctx_res = _context_analyzer.analyze_text(transcript) if transcript else None
-    fused = _fusion_engine.fuse(prob_ai=float(result["prob_ai"]), context=ctx_res)
+    resolved_trusted = await _resolve_caller_trusted(
+        caller_is_trusted, caller_phone, auth_ctx, db
+    )
+    fused = _fusion_engine.fuse(
+        prob_ai=float(result["prob_ai"]),
+        context=ctx_res,
+        caller_is_trusted=resolved_trusted,
+    )
 
     # ── 5. Map verdict to DB enum ──────────────────────────────────────────
     if result["is_ai"]:
@@ -448,6 +504,8 @@ async def analyze(
                     "confidence": float(result["confidence"]),
                     "duration": float(result["duration_s"]),
                 },
+                session_id=session_id,
+                user_id=auth_ctx.user_id if auth_ctx is not None else None,
             )
             _stats_cache["data"] = None
             _stats_cache["time"] = 0.0  # Invalidate cached stats after a new scan
@@ -508,19 +566,31 @@ class ContextAnalyzeRequest(BaseModel):
     transcript: str
     speaker: Optional[str] = "caller"
     prob_ai: Optional[float] = 0.0
+    caller_phone: Optional[str] = None
+    caller_is_trusted: Optional[bool] = None
 
 
 @app.post("/api/context/analyze", tags=["context"])
 async def analyze_context_endpoint(
     req: ContextAnalyzeRequest,
-    _: None = Depends(require_api_key),
+    request: Request,
+    db: Optional[AsyncSession] = Depends(get_db),
+    auth_ctx: Optional[AuthContext] = Depends(_authenticate_analysis_request),
 ):
     """
     Analyze call transcript turns for social engineering, OTP extortion, and pressure tactics.
     Combines context threats with acoustic scores to produce fused user alerts.
     """
+    await _enforce_rate_limit(request, "context_analyze")
     ctx_res = _context_analyzer.analyze_text(req.transcript)
-    fused = _fusion_engine.fuse(prob_ai=req.prob_ai or 0.0, context=ctx_res)
+    resolved_trusted = await _resolve_caller_trusted(
+        req.caller_is_trusted, req.caller_phone, auth_ctx, db
+    )
+    fused = _fusion_engine.fuse(
+        prob_ai=req.prob_ai or 0.0,
+        context=ctx_res,
+        caller_is_trusted=resolved_trusted,
+    )
 
     return {
         "context_risk_score": ctx_res.context_risk_score,
@@ -553,6 +623,7 @@ async def analyze_context_endpoint(
 # ── /api/scans/history — cursor-paginated history ─────────────────────────────
 @app.get("/api/scans/history", tags=["history"])
 async def get_scans_history(
+    request: Request,
     limit: int = Query(default=20, ge=1, le=200),
     cursor: Optional[str] = None,
     verdict: Optional[Verdict] = None,
@@ -560,6 +631,7 @@ async def get_scans_history(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_api_key),
 ):
+    await _enforce_rate_limit(request, "scans_history")
     if db is None:
         return {"items": [], "next_cursor": None}
 
@@ -585,11 +657,13 @@ async def get_scans_history(
 # ── /api/history — offset-paginated compat alias (mobile) ────────────────────
 @app.get("/api/history", tags=["history"])
 async def get_history_compat(
+    request: Request,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     _: None = Depends(require_api_key),
 ):
+    await _enforce_rate_limit(request, "history")
     if db is None:
         return {"total": 0, "entries": []}
 
@@ -693,41 +767,17 @@ async def get_stats(
     return _stats_cache["data"]
 
 
-# ── /api/health — health check (PUBLIC — no auth required) ───────────────────
-@app.get("/api/health", tags=["health"])
-async def health_check():
-    """
-    Server health, model status, and uptime.
-
-    Intentionally unauthenticated: load-balancers and uptime monitors need
-    to reach this endpoint without credentials.
-
-    NOTE: model_error is sanitized — no filesystem paths are returned.
-    """
-    raw_error = get_model_error()
-    # Never expose internal paths or exception details to clients.
-    safe_error: Optional[str] = None
-    if raw_error:
-        safe_error = "Model unavailable" if "not found" in raw_error.lower() else "Model load failed"
-
-    return {
-        "status": "healthy" if is_model_loaded() else "degraded",
-        "model_loaded": is_model_loaded(),
-        "model_error": safe_error,
-        "version": "1.0.0",
-        "uptime_s": round(get_uptime(), 1),
-    }
-
-
 # ── /stream — WebSocket live monitoring ──────────────────────────────────────
 @app.websocket("/stream")
-async def stream(websocket: WebSocket):
+async def stream(
+    websocket: WebSocket,
+    ticket: Optional[str] = Query(default=None),
+):
     """
     WebSocket endpoint for real-time live monitoring.
 
-    Authentication: the client must send the raw API key string as the first
-    text message immediately after the connection opens.  This avoids
-    putting the key in the URL (which gets logged by proxies).
+    Authentication: supports single-use ``?ticket=<ws_ticket>``, first-message
+    ``Bearer <jwt>``, or first-message ``X-API-Key`` (raw key or prefixed).
 
     Audio: client sends raw PCM float32 chunks at 16 kHz (mono).
     Server responds with JSON per analysis window.
@@ -736,25 +786,66 @@ async def stream(websocket: WebSocket):
     executor so the event loop is never blocked between WebSocket frames.
     See HIGH-08 in the audit report.
     """
-    # ── 1. Accept connection so we can exchange the auth message ──────────
+    # ── 1. Accept connection so we can exchange auth / close codes cleanly ─
     await websocket.accept()
 
-    # ── 2. Authenticate via first text message ────────────────────────────
-    # We avoid query-param auth because URLs are routinely logged by
-    # load-balancers, proxies, and browser history.
-    try:
-        auth_msg = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
-    except asyncio.TimeoutError:
-        await websocket.close(code=4008, reason="Authentication timeout.")
-        return
-    except WebSocketDisconnect:
+    # ── 2. Authenticate via ticket, Bearer JWT, or API key ────────────────
+    owner_key: str
+    if ticket is not None and ticket.strip():
+        ws_data = consume_ws_ticket(ticket.strip())
+        if ws_data is None:
+            await websocket.close(code=4003, reason="Invalid or expired WebSocket ticket.")
+            return
+        owner_key = (
+            f"user:{ws_data.user_id}"
+            if ws_data.user_id is not None
+            else f"ticket:{ws_data.auth_method}"
+        )
+    else:
+        try:
+            auth_msg = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
+        except asyncio.TimeoutError:
+            await websocket.close(code=4008, reason="Authentication timeout.")
+            return
+        except WebSocketDisconnect:
+            return
+
+        auth_clean = auth_msg.strip()
+        if auth_clean.lower().startswith("bearer "):
+            jwt_token = auth_clean[7:].strip()
+            try:
+                auth_ctx = decode_access_token(jwt_token)
+            except (InvalidTokenError, HTTPException):
+                await websocket.close(code=4003, reason="Invalid or expired Bearer token.")
+                return
+            owner_key = f"user:{auth_ctx.user_id}"
+        else:
+            api_candidate = (
+                auth_clean[10:].strip()
+                if auth_clean.lower().startswith("x-api-key:")
+                else auth_msg
+            )
+            if not await verify_api_key_value(api_candidate):
+                await websocket.close(code=4003, reason="Invalid or missing API key.")
+                return
+            client_host = (
+                websocket.client.host
+                if websocket.client and websocket.client.host
+                else "unknown"
+            )
+            owner_key = f"apikey:{client_host}"
+
+    # ── 3. Enforce per-owner concurrent WebSocket stream cap ──────────────
+    max_streams = int(os.getenv("HAHLOU_MAX_STREAMS_PER_USER", "4"))
+    stream_tracker = get_stream_tracker()
+    if not await stream_tracker.acquire(owner_key, max_streams):
+        await websocket.close(
+            code=4029,
+            reason="Too many concurrent WebSocket streams.",
+        )
         return
 
-    if not await verify_api_key_value(auth_msg):
-        await websocket.close(code=4003, reason="Invalid or missing API key.")
-        return
-
-    # ── 3. Set up inference and context pipeline for this connection ──────
+    # ── 4. Set up inference and context pipeline for this connection ──────
     session = get_session()
     sp = StreamPipeline(session=session)
     engine = RiskEngine()
@@ -763,13 +854,16 @@ async def stream(websocket: WebSocket):
     fusion = DecisionFusionEngine()
     latest_prob_ai: float = 0.0
     latest_context: Optional[ContextAnalysisResult] = None
+    caller_is_trusted: Optional[bool] = None
 
     loop = asyncio.get_running_loop()
 
     try:
         while True:
-            # Receive either binary audio PCM or text transcript message
+            # Receive either binary audio PCM or text transcript/config message
             msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
 
             if "bytes" in msg and msg["bytes"]:
                 data = msg["bytes"]
@@ -811,7 +905,11 @@ async def stream(websocket: WebSocket):
                         latest_prob_ai = raw_prob
                         verdict, risk_band, risk_css = r.verdict, r.risk_band, r.risk_css
                     state = engine.ingest(latest_prob_ai)
-                    fused = fusion.fuse(prob_ai=latest_prob_ai, context=latest_context)
+                    fused = fusion.fuse(
+                        prob_ai=latest_prob_ai,
+                        context=latest_context,
+                        caller_is_trusted=caller_is_trusted,
+                    )
 
                     await websocket.send_json({
                         "type": "audio_window",
@@ -853,14 +951,30 @@ async def stream(websocket: WebSocket):
                 try:
                     payload = json.loads(raw_text)
                     if isinstance(payload, dict):
+                        if payload.get("type") == "config":
+                            if "caller_is_trusted" in payload:
+                                val = payload["caller_is_trusted"]
+                                caller_is_trusted = (
+                                    bool(val) if val is not None else None
+                                )
+                            if "codec_profile" in payload:
+                                cp = payload["codec_profile"]
+                                sp.codec_profile = (
+                                    str(cp).strip() if cp is not None else None
+                                )
+                            continue
                         turn_text = payload.get("text", payload.get("transcript", raw_text))
                         speaker = payload.get("speaker", "caller")
                 except Exception:
                     pass
 
-                if turn_text.strip():
+                if isinstance(turn_text, str) and turn_text.strip():
                     latest_context = tracker.add_turn(speaker=speaker, text=turn_text)
-                    fused = fusion.fuse(prob_ai=latest_prob_ai, context=latest_context)
+                    fused = fusion.fuse(
+                        prob_ai=latest_prob_ai,
+                        context=latest_context,
+                        caller_is_trusted=caller_is_trusted,
+                    )
 
                     await websocket.send_json({
                         "type": "context_turn",
@@ -901,3 +1015,5 @@ async def stream(websocket: WebSocket):
             await websocket.close(code=1011, reason="Internal server error.")
         except Exception:
             pass
+    finally:
+        await stream_tracker.release(owner_key)

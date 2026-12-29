@@ -9,6 +9,7 @@ into an authoritative, explainable fraud verdict with real-time user alerting.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
@@ -51,6 +52,8 @@ _CATEGORY_CHIP_LABELS: Dict[str, str] = {
     ThreatCategory.AUTHORITY_IMPERSONATION.value: "Authority Impersonation",
     ThreatCategory.URGENCY_COERCION.value: "Artificial Urgency",
     ThreatCategory.FINANCIAL_EXTORTION.value: "Financial Extortion",
+    ThreatCategory.EMERGENCY_IMPERSONATION.value: "Emergency Impersonation",
+    ThreatCategory.SUSPICIOUS_LINKS.value: "Suspicious Link",
 }
 
 
@@ -101,6 +104,8 @@ class DecisionFusionEngine:
         context: Optional[ContextAnalysisResult] = None,
         is_silence: bool = False,
         caller_is_trusted: Optional[bool] = None,
+        stir_shaken_attestation: Optional[str] = None,
+        reputation_risk: Optional[float] = None,
     ) -> FusedAssessment:
         """
         Synthesize acoustic inference and call context into an actionable alert.
@@ -150,12 +155,41 @@ class DecisionFusionEngine:
         elif caller_is_trusted is True and ctx_score < 0.35 and prob_ai < 0.75:
             effective_risk *= 0.85
 
+        attestation = (
+            stir_shaken_attestation.strip().upper()
+            if isinstance(stir_shaken_attestation, str) and stir_shaken_attestation.strip()
+            else None
+        )
+        unverified_attestation = attestation == "C" and (ctx_score >= 0.30 or prob_ai >= 0.45)
+        verified_attestation = attestation == "A" and caller_is_trusted is not False
+        if unverified_attestation:
+            effective_risk += 0.06
+
+        rep_risk: Optional[float] = None
+        if reputation_risk is not None:
+            rep_val = float(reputation_risk)
+            if math.isfinite(rep_val):
+                rep_risk = max(0.0, min(1.0, rep_val))
+        flagged_number = rep_risk is not None and rep_risk >= 0.70
+        if flagged_number:
+            assert rep_risk is not None
+            blended = 0.85 * effective_risk + 0.15 * rep_risk
+            effective_risk = max(effective_risk + 0.05, blended)
+
         effective_risk = round(max(0.0, min(1.0, effective_risk)), 4)
 
         if caller_is_trusted is True:
             evidence_chips.append("Trusted Contact")
         elif caller_is_trusted is False:
             evidence_chips.append("Unknown Caller")
+
+        if verified_attestation:
+            evidence_chips.append("STIR/SHAKEN Verified")
+        elif unverified_attestation:
+            evidence_chips.append("Unverified Caller Attestation")
+
+        if flagged_number:
+            evidence_chips.append("Flagged Number")
 
         for cat in categories:
             label = _CATEGORY_CHIP_LABELS.get(cat, cat.replace("_", " ").title())
@@ -222,6 +256,12 @@ class DecisionFusionEngine:
                 reasons.append(f"Elevated urgency or pressure patterns ({ctx_score * 100:.1f}%)")
             if prob_ai >= 0.35:
                 reasons.append(f"Acoustic anomaly score: {prob_ai * 100:.1f}%")
+            if unverified_attestation:
+                reasons.append("Unverified carrier caller attestation (STIR/SHAKEN C)")
+            if flagged_number:
+                reasons.append("Caller number flagged for elevated scam reputation risk")
+            if not reasons:
+                reasons.append("Elevated combined caller risk indicators observed")
             should_alert = False
 
         else:

@@ -23,13 +23,15 @@ Design decisions
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 import json
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.models.models import AudioScan, Verdict
+from api.models.models import AudioScan, AuditEvent, Verdict
 
 
 class ScanRepository:
@@ -44,8 +46,9 @@ class ScanRepository:
         verdict: Verdict,
         language: Optional[str] = None,
         audio_sha256: Optional[str] = None,
-        spectral_features: dict = None,
-        session_id=None,
+        spectral_features: Optional[dict] = None,
+        session_id: Optional[UUID] = None,
+        user_id: Optional[UUID] = None,
     ) -> AudioScan:
         """
         Persist a new scan record.
@@ -56,6 +59,7 @@ class ScanRepository:
         """
         scan = AudioScan(
             session_id=session_id,
+            user_id=user_id,
             language=language,
             impersonation_risk_score=impersonation_risk_score,
             verdict=verdict,
@@ -78,6 +82,7 @@ class ScanRepository:
         cursor: Optional[str] = None,
         verdict: Optional[Verdict] = None,
         language: Optional[str] = None,
+        user_id: Optional[UUID] = None,
     ) -> Tuple[List[AudioScan], Optional[str]]:
         """
         Return a cursor-paginated list of scans (newest first).
@@ -99,6 +104,8 @@ class ScanRepository:
             AudioScan.scanned_at.desc(), AudioScan.id
         )
 
+        if user_id is not None:
+            query = query.where(AudioScan.user_id == user_id)
         if verdict:
             query = query.where(AudioScan.verdict == verdict)
         if language:
@@ -112,9 +119,7 @@ class ScanRepository:
                 # Include rows that are strictly older, OR same timestamp
                 # but with a larger ID (tie-break for rows inserted in the
                 # same second).
-                from datetime import datetime
                 cursor_time = datetime.fromisoformat(scanned_at_str)
-                from uuid import UUID
                 cursor_id = UUID(id_str)
                 query = query.where(
                     (AudioScan.scanned_at < cursor_time)
@@ -142,3 +147,50 @@ class ScanRepository:
             next_cursor = base64.urlsafe_b64encode(payload).decode()
 
         return scans, next_cursor
+
+    async def get_user_stats(self, user_id: UUID) -> Dict[str, Any]:
+        """Return aggregate scan statistics scoped strictly to ``user_id``."""
+        result = await self.session.execute(
+            select(
+                func.count().label("total"),
+                func.sum(
+                    case((AudioScan.verdict == Verdict.synthetic_clone, 1), else_=0)
+                ).label("ai_detected"),
+                func.sum(
+                    case((AudioScan.verdict == Verdict.genuine, 1), else_=0)
+                ).label("human_detected"),
+                func.sum(
+                    case((AudioScan.verdict == Verdict.suspicious, 1), else_=0)
+                ).label("uncertain"),
+                func.avg(AudioScan.impersonation_risk_score).label("avg_confidence"),
+            )
+            .select_from(AudioScan)
+            .where(AudioScan.user_id == user_id)
+        )
+        row = result.one()
+        total = int(row.total or 0)
+        ai_detected = int(row.ai_detected or 0)
+        human_detected = int(row.human_detected or 0)
+        uncertain = int(row.uncertain or 0)
+        return {
+            "total": total,
+            "ai_detected": ai_detected,
+            "human_detected": human_detected,
+            "uncertain": uncertain,
+            "ai_detection_rate": round((ai_detected / total * 100) if total else 0.0, 1),
+            "avg_confidence": round(float(row.avg_confidence or 0.0), 1),
+        }
+
+    async def delete_user_history(self, user_id: UUID) -> int:
+        """Delete scan history owned by ``user_id`` and return the deleted count."""
+        user_scan_ids = select(AudioScan.id).where(AudioScan.user_id == user_id)
+        await self.session.execute(
+            update(AuditEvent)
+            .where(AuditEvent.scan_id.in_(user_scan_ids))
+            .values(scan_id=None)
+        )
+        result = await self.session.execute(
+            delete(AudioScan).where(AudioScan.user_id == user_id)
+        )
+        await self.session.flush()
+        return int(result.rowcount or 0)

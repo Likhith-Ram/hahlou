@@ -8,8 +8,10 @@ scores are **sustained**, preventing single-spike false alarms.
 State machine
 -------------
     Green  → default / low risk; no sustained suspicious activity.
-    Amber  → probabilities in [0.50, 0.75] sustained for ≥ 2 consecutive windows.
-    Red    → probabilities above 0.75 sustained for ≥ 3 consecutive windows.
+    Amber  → probabilities >= _AMBER_THRESHOLD (``EER_THRESHOLD = 0.5055``)
+             sustained for ≥ 2 consecutive windows without meeting Red criteria.
+    Red    → probabilities > _RED_THRESHOLD (``THRESH_HIGH = 0.80``)
+             sustained for ≥ 3 consecutive windows.
 
 Higher-severity states take precedence: a run that qualifies for both
 Amber *and* Red is classified Red.
@@ -61,9 +63,11 @@ class RiskState:
         Smoothed confidence score — mean of the rolling history, ∈ [0, 1].
         When history is empty this is 0.0.
     consecutive_amber : int
-        Length of the current unbroken run of windows with prob ∈ [0.50, 1.0].
+        Length of the current unbroken run of windows with prob >= amber_threshold
+        (default ``config.EER_THRESHOLD = 0.5055``).
     consecutive_red : int
-        Length of the current unbroken run of windows with prob > 0.75.
+        Length of the current unbroken run of windows with prob > red_threshold
+        (default ``config.THRESH_HIGH = 0.80``).
     window_count : int
         Total number of windows ingested since last reset.
     """
@@ -105,9 +109,11 @@ class RiskEngine:
     history_size : int
         Maximum number of recent probabilities to retain.  Default 5.
     amber_threshold : float
-        Minimum prob to count toward an Amber run.  Default 0.50.
+        Minimum prob (inclusive) to count toward an Amber run.
+        Default ``config.EER_THRESHOLD`` (0.5055).
     red_threshold : float
-        Minimum prob to count toward a Red run.  Default 0.75.
+        Threshold (strictly greater than) to count toward a Red run.
+        Default ``config.THRESH_HIGH`` (0.80).
     amber_sustain : int
         Consecutive windows at/above *amber_threshold* to trigger Amber.
     red_sustain : int
