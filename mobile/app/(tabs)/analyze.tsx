@@ -146,7 +146,7 @@ export default function AnalyzeScreen() {
       const asset = picked.assets[0];
       const name = asset.name || 'audio.wav';
       const ext = name.split('.').pop()?.toLowerCase() ?? '';
-      if (ext === 'm4a' || ext === 'aac' || ext === 'webm') {
+      if (ext === 'm4a' || ext === 'aac' || ext === 'webm' || ext === 'weba') {
         setError(
           `.${ext.toUpperCase()} files are not supported yet. Please pick a WAV, FLAC, OGG, Opus, or MP3 voice note.`,
         );
@@ -315,7 +315,7 @@ export default function AnalyzeScreen() {
           </View>
 
           {result && scorePct !== null ? (
-            <View style={styles.resultBlock}>
+            <View style={styles.resultBlock} accessibilityLiveRegion="polite">
               <View style={[styles.verdictBanner, { backgroundColor: verdictBg }]}>
                 {isFlaggedAi ? (
                   <AlertIcon color={accent} />
@@ -446,6 +446,25 @@ export default function AnalyzeScreen() {
               },
             ]}
           />
+          {result && selectedFile ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading}
+              onPress={runAnalysis}
+              style={({ pressed }) => [
+                styles.chip,
+                {
+                  alignSelf: 'flex-start',
+                  backgroundColor: colors.primaryContainer,
+                  opacity: loading ? 0.6 : pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.chipText, { color: colors.primary }]}>
+                {loading ? 'Re-checking…' : 'Re-check with phrase'}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {error ? (

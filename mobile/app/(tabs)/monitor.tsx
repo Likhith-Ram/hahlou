@@ -195,7 +195,18 @@ export default function MonitorScreen() {
   const checkComplete = elapsedSec >= CHECK_WINDOW_SEC;
   const remainingSec = Math.max(0, CHECK_WINDOW_SEC - elapsedSec);
   const progressPct = Math.min(100, Math.round((elapsedSec / CHECK_WINDOW_SEC) * 100));
-  const isCalmSafe = isMonitoring && checkComplete && !isFlaggedAi && tier === 'MONITOR';
+  const isCalmSafe =
+    isMonitoring &&
+    checkComplete &&
+    !isFlaggedAi &&
+    tier === 'MONITOR' &&
+    (chunksAnalyzed > 0 || Boolean(latestAssessment));
+  const isNoAudioComplete =
+    isMonitoring &&
+    checkComplete &&
+    !isFlaggedAi &&
+    chunksAnalyzed === 0 &&
+    !latestAssessment;
 
   const endAndSaveSession = useCallback(async () => {
     isMonitoringRef.current = false;
@@ -311,7 +322,25 @@ export default function MonitorScreen() {
     setIsMonitoring(true);
     isMonitoringRef.current = true;
     timerRef.current = setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
+      setElapsedSec((prev) => {
+        const next = prev + 1;
+        if (next >= CHECK_WINDOW_SEC) {
+          if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
+          isMonitoringRef.current = false;
+          try {
+            if (recorder.isRecording) {
+              recorder.stop().catch(() => {});
+            }
+          } catch {
+            // ignore
+          }
+          return CHECK_WINDOW_SEC;
+        }
+        return next;
+      });
     }, 1000);
 
     // Run context check immediately if user already typed a phrase.
@@ -548,9 +577,12 @@ export default function MonitorScreen() {
           </Pressable>
         ) : null}
 
-        {/* Calm Green Safe Confirmation Banner after 15s */}
+        {/* Calm Green Safe Confirmation Banner after 15s (only when audio/phrases were actually analyzed) */}
         {isCalmSafe ? (
-          <View style={[styles.safeBanner, { backgroundColor: safeSoftBg }]}>
+          <View
+            accessibilityLiveRegion="polite"
+            style={[styles.safeBanner, { backgroundColor: safeSoftBg }]}
+          >
             <CheckCircleIcon color={callGreen} />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[styles.safeBannerTitle, { color: callGreen }]}>
@@ -558,6 +590,24 @@ export default function MonitorScreen() {
               </Text>
               <Text style={[styles.safeBannerSub, { color: colors.onSurfaceVariant }]}>
                 No AI voice cues detected during the 15-second check.
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Honest neutral banner when 15s finished with zero audio/phrases analyzed */}
+        {isNoAudioComplete ? (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[styles.safeBanner, { backgroundColor: colors.surfaceContainer }]}
+          >
+            <AlertIcon color={colors.onSurfaceVariant} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.safeBannerTitle, { color: colors.onSurface }]}>
+                15-second check finished — no audio analyzed
+              </Text>
+              <Text style={[styles.safeBannerSub, { color: colors.onSurfaceVariant }]}>
+                No audio clips or phrases were checked. Add what the caller said or use Check for a recording.
               </Text>
             </View>
           </View>

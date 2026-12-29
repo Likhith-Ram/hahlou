@@ -92,7 +92,7 @@ export default function OnboardingScreen() {
           <View style={styles.stepWrap}>
             <View style={[styles.heroCard, { backgroundColor: colors.surfaceLow }]}>
               <View style={styles.logoBlock}>
-                <HahlouWordmark maxWidth={248} showStatus />
+                <HahlouWordmark maxWidth={248} interactive={false} showStatus={false} />
               </View>
 
               <Text style={[styles.heroTitle, { color: colors.onSurface }]}>
@@ -194,7 +194,7 @@ export default function OnboardingScreen() {
                   placeholder="e.g., +91 98765 43210"
                   placeholderTextColor={colors.onSurfaceVariant}
                   autoCapitalize="none"
-                  keyboardType="email-address"
+                  keyboardType="default"
                   style={[
                     styles.tonalInput,
                     {
@@ -273,9 +273,6 @@ export default function OnboardingScreen() {
               </Text>
               <Text style={[styles.smallCopy, { color: colors.onSurfaceVariant }]}>
                 • Phone contacts on Android and iOS import directly with your permission.
-              </Text>
-              <Text style={[styles.smallCopy, { color: colors.onSurfaceVariant }]}>
-                • External spam databases like Truecaller do not offer a public import API.
               </Text>
               <Text style={[styles.smallCopy, { color: colors.onSurfaceVariant }]}>
                 • You can always change contact access later in Settings.

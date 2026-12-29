@@ -58,7 +58,10 @@ const DEFAULT_STATE: PersistedState = {
 };
 
 export function normalizePhone(raw: string): string {
-  return raw.replace(/[^\d+]/g, '').replace(/^\+?91(?=\d{10}$)/, '');
+  return raw
+    .replace(/[^\d+]/g, '')
+    .replace(/^\+?91(?=\d{10}$)/, '')
+    .replace(/^0(?=\d{10}$)/, '');
 }
 
 interface AppContextValue extends PersistedState {
