@@ -1,6 +1,9 @@
 /**
- * app/(tabs)/contacts.tsx — Native device contacts list with search,
- * Trusted/Unknown toggle, Call (tel:), and Protected call check.
+ * app/(tabs)/contacts.tsx — Contacts (Pixel Blue · Borderless Tonal).
+ *
+ * Google Phone pill search bar, compact tonal filter pills, colorful initial
+ * avatars, quiet Trusted pill toggle, and clean native call action.
+ * Preserves expo-contacts permission import and local trust toggling.
  */
 
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -18,16 +21,53 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { EditorialHeader } from '@/components/EditorialChrome';
-import { radius, spacing, typography } from '@/constants/Colors';
+import { radius, spacing } from '@/constants/Colors';
 import { useApp } from '@/context/AppContext';
 import { fetchDeviceContacts, type DeviceContact } from '@/services/contacts';
 
 type FilterTab = 'all' | 'trusted';
 
+const AVATAR_TINTS_LIGHT = [
+  { bg: '#D3E3FD', fg: '#041E49' },
+  { bg: '#C4EED0', fg: '#072711' },
+  { bg: '#FDE293', fg: '#3F2E00' },
+  { bg: '#FAD2CF', fg: '#410E0B' },
+  { bg: '#E9DDFF', fg: '#21005D' },
+  { bg: '#C2E7FF', fg: '#001D35' },
+];
+
+const AVATAR_TINTS_DARK = [
+  { bg: '#004A77', fg: '#C2E7FF' },
+  { bg: '#0F5223', fg: '#C4EED0' },
+  { bg: '#5C4200', fg: '#FDE293' },
+  { bg: '#601410', fg: '#F2B8B5' },
+  { bg: '#4A3474', fg: '#E9DDFF' },
+  { bg: '#004A61', fg: '#A8E0F4' },
+];
+
+function getAvatarTint(seed: string, isDark: boolean) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const palette = isDark ? AVATAR_TINTS_DARK : AVATAR_TINTS_LIGHT;
+  return palette[Math.abs(hash) % palette.length];
+}
+
+function getInitials(label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return '#';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
 export default function ContactsScreen() {
   const router = useRouter();
-  const { colors, isTrustedPhone, toggleTrustedPhone } = useApp();
+  const { colors, resolvedTheme, isTrustedPhone, toggleTrustedPhone, user } = useApp();
+  const isDark = resolvedTheme === 'dark';
 
   const [contacts, setContacts] = useState<DeviceContact[]>([]);
   const [granted, setGranted] = useState<boolean | null>(null);
@@ -63,31 +103,67 @@ export default function ContactsScreen() {
     });
   }, [contacts, filter, isTrustedPhone, query]);
 
+  const userInitials = user?.name ? getInitials(user.name) : 'U';
+
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.background }]}
       edges={['top']}
     >
-      <EditorialHeader
-        title="Contacts"
-        rightText={granted ? `${contacts.length} LOADED` : 'IMPORT'}
-      />
-
-      <View style={styles.controls}>
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search name or number"
-          placeholderTextColor={colors.outline}
+      <View style={styles.headerStack}>
+        {/* Google Phone Pill Search Bar */}
+        <View
           style={[
-            styles.searchInput,
-            {
-              color: colors.onSurface,
-              borderColor: colors.outlineVariant,
-              backgroundColor: colors.surfaceLowest,
-            },
+            styles.searchBar,
+            { backgroundColor: colors.surfaceContainer },
           ]}
-        />
+        >
+          <View style={styles.searchIconSlot}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              tintColor={colors.onSurfaceVariant}
+              size={18}
+            />
+          </View>
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search contacts"
+            placeholderTextColor={colors.onSurfaceVariant}
+            accessibilityLabel="Search contacts"
+            returnKeyType="search"
+            style={[styles.searchInput, { color: colors.onSurface }]}
+          />
+          {query.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              onPress={() => setQuery('')}
+              style={styles.clearBtn}
+            >
+              <SymbolView
+                name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+                tintColor={colors.onSurfaceVariant}
+                size={18}
+              />
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+            onPress={() => router.push('/(tabs)/settings')}
+            style={[
+              styles.avatarBtn,
+              { backgroundColor: colors.primaryContainer },
+            ]}
+          >
+            <Text style={[styles.avatarBtnText, { color: colors.primary }]}>
+              {userInitials}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Quiet Filter Pills */}
         <View style={styles.filterRow}>
           {([
             ['all', 'All'],
@@ -98,14 +174,14 @@ export default function ContactsScreen() {
               <Pressable
                 key={key}
                 accessibilityRole="button"
+                accessibilityState={{ selected: active }}
                 onPress={() => setFilter(key)}
                 style={[
                   styles.filterPill,
                   {
-                    borderColor: active ? colors.primary : colors.outlineVariant,
                     backgroundColor: active
-                      ? colors.surfaceContainer
-                      : 'transparent',
+                      ? colors.primaryContainer
+                      : colors.surfaceLow,
                   },
                 ]}
               >
@@ -120,6 +196,11 @@ export default function ContactsScreen() {
               </Pressable>
             );
           })}
+          {granted && contacts.length > 0 ? (
+            <Text style={[styles.countLabel, { color: colors.onSurfaceVariant }]}>
+              {filtered.length} {filtered.length === 1 ? 'contact' : 'contacts'}
+            </Text>
+          ) : null}
         </View>
       </View>
 
@@ -128,12 +209,21 @@ export default function ContactsScreen() {
           <View
             style={[
               styles.importCard,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderColor: colors.outlineVariant,
-              },
+              { backgroundColor: colors.surfaceLow },
             ]}
           >
+            <View
+              style={[
+                styles.importIconWrap,
+                { backgroundColor: colors.primaryContainer },
+              ]}
+            >
+              <SymbolView
+                name={{ ios: 'person.crop.circle.badge.plus', android: 'person_add', web: 'person_add' }}
+                tintColor={colors.primary}
+                size={26}
+              />
+            </View>
             <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
               Import phone contacts
             </Text>
@@ -148,7 +238,12 @@ export default function ContactsScreen() {
                 onPress={() => load(true)}
                 style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
               >
-                <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: isDark ? '#041E49' : '#FFFFFF' },
+                  ]}
+                >
                   {loading ? 'Loading…' : 'Allow contacts access'}
                 </Text>
               </Pressable>
@@ -160,33 +255,32 @@ export default function ContactsScreen() {
           data={filtered}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
           renderItem={({ item }) => {
             const trusted = isTrustedPhone(item.phone);
-            const initial = (item.name[0] || '#').toUpperCase();
+            const tint = getAvatarTint(item.name, isDark);
             return (
-              <View
-                style={[
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Protected check for ${item.name}`}
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/monitor',
+                    params: { name: item.name, number: item.phone },
+                  })
+                }
+                style={({ pressed }) => [
                   styles.row,
-                  { borderBottomColor: colors.outlineVariant },
+                  {
+                    backgroundColor: pressed
+                      ? colors.surfaceContainer
+                      : colors.surfaceLow,
+                  },
                 ]}
               >
-                <View
-                  style={[
-                    styles.avatar,
-                    {
-                      backgroundColor: trusted
-                        ? colors.primary
-                        : colors.surfaceContainer,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.avatarText,
-                      { color: trusted ? colors.onPrimary : colors.onSurface },
-                    ]}
-                  >
-                    {initial}
+                <View style={[styles.avatar, { backgroundColor: tint.bg }]}>
+                  <Text style={[styles.avatarText, { color: tint.fg }]}>
+                    {getInitials(item.name)}
                   </Text>
                 </View>
 
@@ -207,18 +301,27 @@ export default function ContactsScreen() {
 
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    trusted ? `Remove trust from ${item.name}` : `Mark ${item.name} as trusted`
+                  }
                   onPress={() => toggleTrustedPhone(item.phone)}
                   style={[
-                    styles.trustChip,
+                    styles.trustPill,
                     {
-                      borderColor: trusted ? colors.primary : colors.outlineVariant,
+                      backgroundColor: trusted
+                        ? colors.primaryContainer
+                        : colors.surfaceContainer,
                     },
                   ]}
                 >
                   <Text
                     style={[
                       styles.trustText,
-                      { color: trusted ? colors.primary : colors.onSurfaceVariant },
+                      {
+                        color: trusted
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                      },
                     ]}
                   >
                     {trusted ? 'Trusted' : 'Trust'}
@@ -227,41 +330,43 @@ export default function ContactsScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Protected call check for ${item.name}`}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/(tabs)/monitor',
-                      params: { name: item.name, number: item.phone },
-                    })
-                  }
-                  style={styles.iconBtn}
-                >
-                  <SymbolView
-                    name={{ ios: 'shield.fill', android: 'security', web: 'security' }}
-                    tintColor={colors.primary}
-                    size={18}
-                  />
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
                   accessibilityLabel={`Call ${item.name}`}
+                  hitSlop={8}
                   onPress={() => Linking.openURL(`tel:${item.phone}`).catch(() => {})}
-                  style={styles.iconBtn}
+                  style={({ pressed }) => [
+                    styles.callBtn,
+                    {
+                      backgroundColor: pressed
+                        ? colors.primaryContainer
+                        : 'transparent',
+                    },
+                  ]}
                 >
                   <SymbolView
                     name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
-                    tintColor={colors.onSurface}
-                    size={18}
+                    tintColor={colors.onSurfaceVariant}
+                    size={19}
                   />
                 </Pressable>
-              </View>
+              </Pressable>
             );
           }}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
+            <View
+              style={[
+                styles.emptyCard,
+                { backgroundColor: colors.surfaceLow },
+              ]}
+            >
+              <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
+                {loading ? 'Loading contacts…' : 'No matching contacts'}
+              </Text>
               <Text style={[styles.emptyBody, { color: colors.onSurfaceVariant }]}>
-                {loading ? 'Loading contacts…' : 'No matching contacts found.'}
+                {loading
+                  ? 'Fetching your device directory.'
+                  : filter === 'trusted'
+                    ? 'Tap Trust on any contact to keep them here.'
+                    : 'Try a different name or phone number.'}
               </Text>
             </View>
           }
@@ -272,69 +377,172 @@ export default function ContactsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1 },
-  controls: {
-    paddingHorizontal: spacing.pageX,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
-    gap: spacing.sm,
+  safeArea: {
+    flex: 1,
   },
-  searchInput: {
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    ...typography.bodyMd,
+  headerStack: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
+    gap: 12,
   },
-  filterRow: { flexDirection: 'row', gap: spacing.sm },
-  filterPill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-    borderWidth: 1,
-  },
-  filterText: { ...typography.labelMd },
-  listContent: { paddingBottom: spacing.xxxl },
-  row: {
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.pageX,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    gap: spacing.sm,
+    height: 52,
+    borderRadius: 28,
+    paddingLeft: 16,
+    paddingRight: 8,
+    gap: 10,
   },
-  avatar: {
-    width: 38,
-    height: 38,
+  searchIconSlot: {
+    width: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '400',
+    paddingVertical: 8,
+  },
+  clearBtn: {
+    padding: 6,
+  },
+  avatarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  filterPill: {
+    minHeight: 40,
+    paddingHorizontal: 16,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { ...typography.titleMd },
-  rowBody: { flex: 1, gap: 2 },
-  rowName: { ...typography.titleMd },
-  rowPhone: { ...typography.monoSm },
-  trustChip: {
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
+  filterText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
-  trustText: { ...typography.labelSm },
-  iconBtn: { padding: 6 },
-  emptyWrap: { padding: spacing.pageX },
+  countLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 'auto',
+    paddingRight: 4,
+  },
+  listContent: {
+    paddingBottom: spacing.xxxl,
+  },
+  separator: {
+    height: 8,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    gap: 12,
+  },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  rowBody: {
+    flex: 1,
+    gap: 2,
+  },
+  rowName: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  rowPhone: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  trustPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+  },
+  trustText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  callBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
   importCard: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  emptyTitle: { ...typography.titleMd },
-  emptyBody: { ...typography.bodyMd },
-  primaryBtn: {
-    paddingVertical: spacing.md,
-    borderRadius: radius.sm,
+    borderRadius: 24,
+    padding: 24,
+    gap: 12,
     alignItems: 'center',
   },
-  primaryBtnText: { ...typography.labelLg },
+  importIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyCard: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    borderRadius: 20,
+    padding: 24,
+    gap: 6,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  emptyBody: {
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  primaryBtn: {
+    marginTop: 6,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    width: '100%',
+  },
+  primaryBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
 });

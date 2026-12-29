@@ -1,14 +1,12 @@
 /**
- * app/(tabs)/keypad.tsx — Familiar Google Phone–style numeric dial pad.
+ * app/(tabs)/keypad.tsx — Pure Google Phone numeric dial pad.
  *
- * Offers both:
- *  - Call (tel:): opens the native OS cellular dialer
- *  - Protected call: opens Hahlou's active session monitor (activates ONLY when started)
+ * Borderless tonal circular keys with subtle press scale and haptics,
+ * centered number display with matched-contact pill, Google Phone green
+ * Call button perfectly centered, and Backspace on the right.
  */
 
-import { fetchDeviceContacts } from '@/services/contacts';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -21,9 +19,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { EditorialHeader } from '@/components/EditorialChrome';
-import { radius, spacing, typography } from '@/constants/Colors';
+import { radius } from '@/constants/Colors';
 import { normalizePhone, useApp } from '@/context/AppContext';
+import { fetchDeviceContacts } from '@/services/contacts';
 
 const KEYS: Array<Array<{ d: string; sub?: string }>> = [
   [{ d: '1' }, { d: '2', sub: 'ABC' }, { d: '3', sub: 'DEF' }],
@@ -33,8 +31,11 @@ const KEYS: Array<Array<{ d: string; sub?: string }>> = [
 ];
 
 export default function KeypadScreen() {
-  const router = useRouter();
-  const { colors, isTrustedPhone } = useApp();
+  const { colors, resolvedTheme, isTrustedPhone } = useApp();
+  const isDark = resolvedTheme === 'dark';
+
+  const callGreenBg = isDark ? '#6DD58C' : '#146C2E';
+  const callGreenFg = isDark ? '#0A3818' : '#FFFFFF';
 
   const [number, setNumber] = useState('');
   const [contactsIndex, setContactsIndex] = useState<Array<{ name: string; phone: string }>>([]);
@@ -72,14 +73,12 @@ export default function KeypadScreen() {
     Linking.openURL(`tel:${clean}`).catch(() => {});
   };
 
-  const handleProtectedCall = () => {
-    router.push({
-      pathname: '/(tabs)/monitor',
-      params: {
-        number: number.trim(),
-        name: matched?.name ?? '',
-      },
-    });
+  const handleDelete = () => {
+    if (!number) return;
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    setNumber((prev) => prev.slice(0, -1));
   };
 
   return (
@@ -87,46 +86,55 @@ export default function KeypadScreen() {
       style={[styles.safeArea, { backgroundColor: colors.background }]}
       edges={['top']}
     >
-      <EditorialHeader title="Keypad" rightText="DIAL & CHECK" />
-
       <View style={styles.container}>
-        {/* Number Display */}
+        {/* Centered Number Display */}
         <View style={styles.displayArea}>
           <Text
-            style={[styles.numberText, { color: colors.onSurface }]}
+            style={[
+              styles.numberText,
+              {
+                color: number ? colors.onSurface : colors.onSurfaceVariant,
+                opacity: number ? 1 : 0.4,
+              },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            {number || 'Enter number'}
+            {number || ''}
           </Text>
+
           <View style={styles.matchSlot}>
             {matched ? (
-              <Text
+              <View
                 style={[
-                  styles.matchText,
+                  styles.matchPill,
                   {
-                    color: isTrustedPhone(matched.phone)
-                      ? colors.primary
-                      : colors.onSurfaceVariant,
+                    backgroundColor: isTrustedPhone(matched.phone)
+                      ? colors.primaryContainer
+                      : colors.surfaceContainer,
                   },
                 ]}
               >
-                {matched.name}
-                {isTrustedPhone(matched.phone) ? ' · Trusted' : ''}
-              </Text>
-            ) : number ? (
-              <Text style={[styles.matchText, { color: colors.onSurfaceVariant }]}>
-                Not in contacts
-              </Text>
-            ) : (
-              <Text style={[styles.matchText, { color: colors.outline }]}>
-                Use Protected call for live Hahlou monitoring
-              </Text>
-            )}
+                <Text
+                  style={[
+                    styles.matchText,
+                    {
+                      color: isTrustedPhone(matched.phone)
+                        ? colors.primary
+                        : colors.onSurface,
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {matched.name}
+                  {isTrustedPhone(matched.phone) ? ' · Trusted' : ''}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
-        {/* Dial Pad Grid */}
+        {/* Circular Soft Tonal Keypad */}
         <View style={styles.pad}>
           {KEYS.map((row, ri) => (
             <View key={ri} style={styles.padRow}>
@@ -143,9 +151,9 @@ export default function KeypadScreen() {
                     styles.keyBtn,
                     {
                       backgroundColor: pressed
-                        ? colors.surfaceHigh
-                        : colors.surfaceLow,
-                      borderColor: colors.outlineVariant,
+                        ? colors.primaryContainer
+                        : colors.surfaceContainer,
+                      transform: [{ scale: pressed ? 0.95 : 1 }],
                     },
                   ]}
                 >
@@ -165,60 +173,48 @@ export default function KeypadScreen() {
           ))}
         </View>
 
-        {/* Call Actions */}
+        {/* Bottom Call Row: invisible spacer | Google Phone green Call | Backspace */}
         <View style={styles.actionRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Start protected call check"
-            onPress={handleProtectedCall}
-            style={[
-              styles.protectedBtn,
-              {
-                borderColor: colors.primary,
-                backgroundColor: colors.surfaceLow,
-              },
-            ]}
-          >
-            <SymbolView
-              name={{ ios: 'shield.fill', android: 'security', web: 'security' }}
-              tintColor={colors.primary}
-              size={18}
-            />
-            <Text style={[styles.protectedText, { color: colors.primary }]}>
-              Protected
-            </Text>
-          </Pressable>
+          <View style={styles.sideSlot} />
 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Place cellular call"
             onPress={handleNativeCall}
             disabled={!number}
-            style={[
+            style={({ pressed }) => [
               styles.callBtn,
               {
-                backgroundColor: number ? colors.primary : colors.surfaceContainer,
+                backgroundColor: callGreenBg,
+                opacity: number ? 1 : 0.45,
+                transform: [{ scale: pressed && number ? 0.95 : 1 }],
               },
             ]}
           >
             <SymbolView
               name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
-              tintColor={number ? colors.onPrimary : colors.outline}
-              size={22}
+              tintColor={callGreenFg}
+              size={28}
             />
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Delete digit"
-            onPress={() => setNumber((prev) => prev.slice(0, -1))}
+            disabled={!number}
+            onPress={handleDelete}
             onLongPress={() => setNumber('')}
-            style={styles.backspaceBtn}
+            style={({ pressed }) => [
+              styles.sideSlot,
+              styles.backspaceBtn,
+              !number && styles.backspaceHidden,
+              pressed && number ? { opacity: 0.6 } : null,
+            ]}
           >
             <SymbolView
               name={{ ios: 'delete.left', android: 'backspace', web: 'backspace' }}
               tintColor={colors.onSurfaceVariant}
-              size={22}
+              size={24}
             />
           </Pressable>
         </View>
@@ -233,86 +229,94 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.pageX,
-    paddingVertical: spacing.xl,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 24,
+    paddingBottom: 28,
+    paddingTop: 24,
+    gap: 24,
   },
   displayArea: {
+    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 84,
-    gap: spacing.xs,
+    justifyContent: 'flex-end',
+    paddingBottom: 8,
+    gap: 10,
   },
   numberText: {
-    fontFamily: 'SpaceMono',
-    fontSize: 32,
-    fontWeight: '500',
-    letterSpacing: 1,
+    fontSize: 38,
+    fontWeight: '400',
+    letterSpacing: 1.2,
     fontVariant: ['tabular-nums'],
+    minHeight: 46,
+    textAlign: 'center',
   },
   matchSlot: {
-    minHeight: 20,
+    minHeight: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  matchPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    maxWidth: 260,
   },
   matchText: {
-    ...typography.labelMd,
+    fontSize: 13,
+    fontWeight: '600',
   },
   pad: {
-    gap: spacing.md,
+    gap: 14,
+    alignItems: 'center',
   },
   padRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
+    justifyContent: 'center',
+    gap: 22,
   },
   keyBtn: {
-    flex: 1,
-    height: 68,
-    borderRadius: radius.full,
-    borderWidth: 1,
+    width: 78,
+    height: 78,
+    borderRadius: 39,
     alignItems: 'center',
     justifyContent: 'center',
   },
   keyDigit: {
-    fontFamily: 'SpaceMono',
-    fontSize: 24,
-    fontWeight: '500',
+    fontSize: 28,
+    fontWeight: '400',
     fontVariant: ['tabular-nums'],
+    lineHeight: 32,
   },
   keySub: {
-    ...typography.labelSm,
     fontSize: 10,
-    letterSpacing: 1,
+    fontWeight: '600',
+    letterSpacing: 1.2,
+    marginTop: 1,
   },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
+    justifyContent: 'center',
+    gap: 22,
+    paddingTop: 4,
   },
-  protectedBtn: {
-    flex: 1,
-    height: 52,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    flexDirection: 'row',
+  sideSlot: {
+    width: 78,
+    height: 78,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  protectedText: {
-    ...typography.labelLg,
   },
   callBtn: {
-    width: 68,
-    height: 68,
-    borderRadius: radius.full,
+    width: 78,
+    height: 78,
+    borderRadius: 39,
     alignItems: 'center',
     justifyContent: 'center',
   },
   backspaceBtn: {
-    flex: 1,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 39,
+  },
+  backspaceHidden: {
+    opacity: 0,
   },
 });

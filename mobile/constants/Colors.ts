@@ -1,8 +1,8 @@
 /**
- * Hahlou Design System — High-contrast Light & Dark editorial tokens.
+ * Hahlou Design System — Pixel Blue · Borderless Tonal (Google Phone / Material 3).
  *
  * Single source of truth for palette, typography, spacing, and shape.
- * Flat, hairline-divided surfaces: zero gradients, glows, or drop shadows.
+ * Soft tonal surface steps with zero heavy borders, gradients, or drop shadows.
  */
 
 export interface AppPalette {
@@ -25,50 +25,69 @@ export interface AppPalette {
   onSurfaceVariant: string;
   outline: string;
   outlineVariant: string;
+  // Optional Google Phone semantic & navigation tokens
+  callGreen?: string;
+  onCallGreen?: string;
+  warnContainer?: string;
+  dangerContainer?: string;
+  navIndicator?: string;
+  navBackground?: string;
 }
 
 export const palette: { dark: AppPalette; light: AppPalette } = {
   dark: {
-    primary: '#9AE0C1',            // Celadon-mint — Shield / Monitor / Active
-    onPrimary: '#003827',
-    primaryContainer: '#7FC4A6',
-    secondary: '#E9C263',          // Brass-gold — Challenge / Suspicious
+    primary: '#A8C7FA',
+    onPrimary: '#062E6F',
+    primaryContainer: '#004A77',
+    secondary: '#FDE293',
     onSecondary: '#3F2E00',
-    tertiary: '#FFC3BA',           // Soft terracotta — Intervene score & waveform
-    onTertiary: '#630E08',
-    error: '#FFB4AB',              // Intervene destructive & high-severity label
-    onError: '#690005',
-    background: '#0F1412',         // Deep forest-basalt ground
-    surface: '#0F1412',
-    surfaceLowest: '#0A0F0D',
-    surfaceLow: '#181D1B',
-    surfaceContainer: '#1C211E',
-    surfaceHigh: '#262B29',
-    onSurface: '#E5EBE7',          // Crisp high-contrast primary text
-    onSurfaceVariant: '#BFC9C2',
-    outline: '#89938D',
-    outlineVariant: '#3F4944',     // 1px hairline dividers
+    tertiary: '#F2B8B5',
+    onTertiary: '#601410',
+    error: '#F2B8B5',
+    onError: '#601410',
+    background: '#131314',
+    surface: '#131314',
+    surfaceLowest: '#1B1B1C',
+    surfaceLow: '#1E1F20',
+    surfaceContainer: '#282A2C',
+    surfaceHigh: '#333538',
+    onSurface: '#E3E3E3',
+    onSurfaceVariant: '#A8ABB0',
+    outline: '#8E918F',
+    outlineVariant: 'rgba(255, 255, 255, 0.08)',
+    callGreen: '#6DD58C',
+    onCallGreen: '#0A3818',
+    warnContainer: '#3A2E14',
+    dangerContainer: '#411818',
+    navIndicator: '#004A77',
+    navBackground: '#1E1F20',
   },
   light: {
-    primary: '#155D44',            // Deep emerald (>= 7:1 on #F7FAF8)
+    primary: '#1A73E8',
     onPrimary: '#FFFFFF',
-    primaryContainer: '#7FC4A6',
-    secondary: '#775300',          // Dark amber (>= 6.5:1 on #F7FAF8)
+    primaryContainer: '#D3E3FD',
+    secondary: '#8A5A00',
     onSecondary: '#FFFFFF',
-    tertiary: '#9B2C20',           // Deep brick (>= 6.8:1 on #F7FAF8)
+    tertiary: '#B3261E',
     onTertiary: '#FFFFFF',
     error: '#B3261E',
     onError: '#FFFFFF',
-    background: '#F7FAF8',         // Bright warm paper ground
-    surface: '#F7FAF8',
+    background: '#F8F9FA',
+    surface: '#F8F9FA',
     surfaceLowest: '#FFFFFF',
-    surfaceLow: '#EEF3EF',
-    surfaceContainer: '#E7EEE9',
-    surfaceHigh: '#DCE4DE',
-    onSurface: '#111715',          // Near-black crisp primary text
-    onSurfaceVariant: '#3C4742',   // High-contrast secondary text (>= 9:1)
-    outline: '#626E68',
-    outlineVariant: '#C4CEC8',     // Clean 1px hairline dividers
+    surfaceLow: '#FFFFFF',
+    surfaceContainer: '#EEF2F6',
+    surfaceHigh: '#E3E8EE',
+    onSurface: '#1F1F1F',
+    onSurfaceVariant: '#5F6368',
+    outline: '#747775',
+    outlineVariant: 'rgba(17, 24, 39, 0.08)',
+    callGreen: '#146C2E',
+    onCallGreen: '#FFFFFF',
+    warnContainer: '#FEF7E0',
+    dangerContainer: '#FCE8E6',
+    navIndicator: '#D3E3FD',
+    navBackground: '#F0F4F9',
   },
 };
 
@@ -168,13 +187,13 @@ export const spacing = {
   pageX: 20,
 } as const;
 
-// ── Crisp editorial radii ─────────────────────────────────────────────────
+// ── Material 3 / Google Phone tonal radii ─────────────────────────────────
 export const radius = {
   none: 0,
-  sm: 6,
-  md: 8,
-  lg: 12,
-  xl: 16,
+  sm: 10,
+  md: 16,
+  lg: 20,
+  xl: 28,
   full: 9999,
 } as const;
 
@@ -195,9 +214,22 @@ export const typography = {
     fontWeight: '500' as const,
     lineHeight: 36,
     letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'] as ('tabular-nums')[],
   },
-  monoMd: { fontFamily: 'SpaceMono', fontSize: 14, fontWeight: '500' as const, lineHeight: 18 },
-  monoSm: { fontFamily: 'SpaceMono', fontSize: 12, fontWeight: '400' as const, lineHeight: 16 },
+  monoMd: {
+    fontFamily: 'SpaceMono',
+    fontSize: 14,
+    fontWeight: '500' as const,
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'] as ('tabular-nums')[],
+  },
+  monoSm: {
+    fontFamily: 'SpaceMono',
+    fontSize: 12,
+    fontWeight: '400' as const,
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'] as ('tabular-nums')[],
+  },
 };
 
 const defaultTheme = {

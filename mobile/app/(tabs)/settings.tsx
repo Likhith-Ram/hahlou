@@ -1,5 +1,9 @@
 /**
- * app/(tabs)/settings.tsx — Theme, Account, Backend Server, Contacts, and OS limits.
+ * app/(tabs)/settings.tsx — Settings (Pixel Blue · Borderless Tonal).
+ *
+ * Grouped borderless tonal cards with faint inset dividers, prominent
+ * Light / Dark / System segmented pill control, account, languages,
+ * trusted contacts, backend status, and replay onboarding.
  */
 
 import * as Contacts from 'expo-contacts';
@@ -17,9 +21,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 
-import { EditorialHeader } from '@/components/EditorialChrome';
-import { radius, spacing, typography } from '@/constants/Colors';
 import { useApp, type ThemeMode } from '@/context/AppContext';
 import {
   ApiError,
@@ -27,6 +30,22 @@ import {
   checkHealth,
   getApiBaseUrl,
 } from '@/services/api';
+
+function ChevronRight({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M9 6l6 6-6 6"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+const LANGUAGES = ['Hindi', 'Tamil', 'Telugu', 'English'];
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -40,9 +59,13 @@ export default function SettingsScreen() {
     resetOnboarding,
     backendUrlOverride,
     setBackendUrlOverride,
+    trustedPhones,
     callSessions,
     clearCallSessions,
   } = useApp();
+
+  const isDark = resolvedTheme === 'dark';
+  const callGreen = isDark ? '#6DD58C' : '#146C2E';
 
   const [urlInput, setUrlInput] = useState(backendUrlOverride || DEFAULT_API_BASE_URL);
   const [testing, setTesting] = useState(false);
@@ -58,7 +81,7 @@ export default function SettingsScreen() {
     const cleaned = urlInput.trim().replace(/\/+$/, '');
     if (!cleaned || (!cleaned.startsWith('http://') && !cleaned.startsWith('https://'))) {
       setServerOk(false);
-      setServerMsg('Enter a valid URL starting with http:// or https://');
+      setServerMsg('Enter a URL starting with http:// or https://');
       return;
     }
     setBackendUrlOverride(cleaned === DEFAULT_API_BASE_URL ? null : cleaned);
@@ -68,13 +91,13 @@ export default function SettingsScreen() {
     try {
       const h = await checkHealth();
       setServerOk(true);
-      setServerMsg(`Connected (${h.status}, model_loaded: ${h.model_loaded})`);
+      setServerMsg(h.model_loaded ? 'Connected · Ready to check' : `Connected · ${h.status}`);
     } catch (err: any) {
       setServerOk(false);
       setServerMsg(
         err instanceof ApiError
           ? err.detail
-          : `Failed to reach ${getApiBaseUrl()}`,
+          : `Could not reach ${getApiBaseUrl()}`,
       );
     } finally {
       setTesting(false);
@@ -97,8 +120,8 @@ export default function SettingsScreen() {
       const perm = await Contacts.requestPermissionsAsync();
       setContactsNote(
         perm.status === 'granted'
-          ? 'Contacts access granted. Open the Contacts tab to browse.'
-          : 'Contacts permission denied.',
+          ? 'Contacts access enabled. Open the Contacts tab to browse.'
+          : 'Contacts permission was declined.',
       );
     } catch (err: any) {
       setContactsNote(err?.message || 'Unable to request contacts permission.');
@@ -113,7 +136,7 @@ export default function SettingsScreen() {
   const handleClearCalls = () => {
     Alert.alert(
       'Clear saved call reports?',
-      `Removes ${callSessions.length} local post-call report(s) from this device.`,
+      `Removes ${callSessions.length} local call report(s) from this device.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Clear', style: 'destructive', onPress: clearCallSessions },
@@ -126,254 +149,340 @@ export default function SettingsScreen() {
       style={[styles.safeArea, { backgroundColor: colors.background }]}
       edges={['top']}
     >
-      <EditorialHeader title="Settings" rightText={resolvedTheme.toUpperCase()} />
-
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Appearance */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surfaceLow, borderColor: colors.outlineVariant },
-          ]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
+        {/* Header */}
+        <Text style={[styles.title, { color: colors.onSurface }]}>Settings</Text>
+
+        {/* Appearance Group */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
             Appearance
           </Text>
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            Choose bright, dark, or match your device theme.
-          </Text>
-          <View style={styles.segmentRow}>
-            {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => {
-              const active = themeMode === mode;
-              return (
-                <Pressable
-                  key={mode}
-                  accessibilityRole="button"
-                  onPress={() => setThemeMode(mode)}
-                  style={[
-                    styles.segmentBtn,
-                    {
-                      borderColor: active ? colors.primary : colors.outlineVariant,
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.surfaceLowest,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segmentText,
-                      { color: active ? colors.onPrimary : colors.onSurface },
-                    ]}
-                  >
-                    {mode.charAt(0).toUpperCase() + mode.slice(1)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View style={[styles.groupCard, { backgroundColor: colors.surfaceLow }]}>
+            <View style={styles.appearanceBody}>
+              <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                Theme
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                Switch between light, dark, or match your phone.
+              </Text>
+              <View
+                style={[
+                  styles.segmentedTrack,
+                  { backgroundColor: colors.surfaceContainer },
+                ]}
+              >
+                {(['light', 'dark', 'system'] as ThemeMode[]).map((mode) => {
+                  const active = themeMode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setThemeMode(mode)}
+                      style={[
+                        styles.segmentedPill,
+                        active && { backgroundColor: colors.primary },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentedText,
+                          {
+                            color: active ? colors.onPrimary : colors.onSurfaceVariant,
+                            fontWeight: active ? '600' : '500',
+                          },
+                        ]}
+                      >
+                        {mode.charAt(0).toUpperCase() + mode.slice(1)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
         </View>
 
-        {/* Account */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surfaceLow, borderColor: colors.outlineVariant },
-          ]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
+        {/* Account Group */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
             Account
           </Text>
-          {user ? (
-            <>
-              <Text style={[styles.bodyStrong, { color: colors.onSurface }]}>
-                {user.name}
-              </Text>
-              <Text style={[styles.metaMono, { color: colors.onSurfaceVariant }]}>
-                {user.identifier}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={signOutLocal}
-                style={[styles.outlineBtn, { borderColor: colors.outlineVariant }]}
-              >
-                <Text style={[styles.outlineBtnText, { color: colors.error }]}>
-                  Sign out
-                </Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-                Using Hahlou as Guest (local v1 profile).
-              </Text>
+          <View style={[styles.groupCard, { backgroundColor: colors.surfaceLow }]}>
+            {user ? (
+              <>
+                <View style={styles.row}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                      {user.name}
+                    </Text>
+                    <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                      {user.identifier}
+                    </Text>
+                  </View>
+                </View>
+                <View
+                  style={[styles.divider, { backgroundColor: colors.outlineVariant }]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={signOutLocal}
+                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={[styles.rowTitle, { color: colors.error }]}>
+                    Sign out
+                  </Text>
+                  <ChevronRight color={colors.error} />
+                </Pressable>
+              </>
+            ) : (
               <Pressable
                 accessibilityRole="button"
                 onPress={handleReplayOnboarding}
-                style={[styles.outlineBtn, { borderColor: colors.primary }]}
+                style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
               >
-                <Text style={[styles.outlineBtnText, { color: colors.primary }]}>
-                  Create account / Log in
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                    Using as Guest
+                  </Text>
+                  <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                    Tap to create a local profile
+                  </Text>
+                </View>
+                <Text style={[styles.rowAction, { color: colors.primary }]}>
+                  Set up
                 </Text>
               </Pressable>
-            </>
-          )}
+            )}
+          </View>
         </View>
 
-        {/* Backend Server */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surfaceLow, borderColor: colors.outlineVariant },
-          ]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
-            Backend server
+        {/* Languages & Trusted Contacts Group */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
+            Protection
           </Text>
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            Must match your PC Wi-Fi IP (e.g. http://192.168.0.36:8000) or cloud URL.
-          </Text>
-          <TextInput
-            value={urlInput}
-            onChangeText={setUrlInput}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={DEFAULT_API_BASE_URL}
-            placeholderTextColor={colors.outline}
-            style={[
-              styles.input,
-              {
-                color: colors.onSurface,
-                borderColor: colors.outlineVariant,
-                backgroundColor: colors.surfaceLowest,
-              },
-            ]}
-          />
-          {serverMsg ? (
-            <Text
-              style={[
-                styles.metaMono,
-                {
-                  color:
-                    serverOk === true
-                      ? colors.primary
-                      : serverOk === false
-                        ? colors.error
-                        : colors.onSurfaceVariant,
-                },
-              ]}
-            >
-              {serverMsg}
-            </Text>
-          ) : null}
-          <View style={styles.btnRow}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={testing}
-              onPress={handleSaveAndTest}
-              style={[
-                styles.primaryFlexBtn,
-                { backgroundColor: colors.primary },
-              ]}
-            >
-              {testing ? (
-                <ActivityIndicator color={colors.onPrimary} />
-              ) : (
-                <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
-                  Save & test
-                </Text>
-              )}
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleResetUrl}
-              style={[styles.outlineFlexBtn, { borderColor: colors.outlineVariant }]}
-            >
-              <Text style={[styles.outlineBtnText, { color: colors.onSurface }]}>
-                Reset
+          <View style={[styles.groupCard, { backgroundColor: colors.surfaceLow }]}>
+            <View style={styles.rowColumn}>
+              <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                Languages
               </Text>
+              <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                Scam phrase detection supported across four languages
+              </Text>
+              <View style={styles.chipRow}>
+                {LANGUAGES.map((lang) => (
+                  <View
+                    key={lang}
+                    style={[
+                      styles.langChip,
+                      { backgroundColor: colors.surfaceContainer },
+                    ]}
+                  >
+                    <Text style={[styles.langChipText, { color: colors.onSurface }]}>
+                      {lang}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            <View
+              style={[styles.divider, { backgroundColor: colors.outlineVariant }]}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleGrantContacts}
+              style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+            >
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                  Trusted contacts
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                  {trustedPhones.length > 0
+                    ? `${trustedPhones.length} saved · Tap to refresh device access`
+                    : 'Allow contacts access to mark trusted callers'}
+                </Text>
+              </View>
+              <ChevronRight color={colors.onSurfaceVariant} />
+            </Pressable>
+
+            {contactsNote ? (
+              <Text
+                style={[
+                  styles.inlineNote,
+                  { color: colors.primary },
+                ]}
+              >
+                {contactsNote}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Backend URL / Status Group */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
+            Server
+          </Text>
+          <View style={[styles.groupCard, { backgroundColor: colors.surfaceLow }]}>
+            <View style={styles.rowColumn}>
+              <View style={styles.serverHeader}>
+                <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                  Backend URL
+                </Text>
+                {serverOk !== null ? (
+                  <View style={styles.statusInline}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: serverOk ? callGreen : colors.error },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.statusLabel,
+                        { color: serverOk ? callGreen : colors.error },
+                      ]}
+                    >
+                      {serverOk ? 'Online' : 'Offline'}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                Use your PC Wi-Fi address or cloud endpoint.
+              </Text>
+              <TextInput
+                value={urlInput}
+                onChangeText={setUrlInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder={DEFAULT_API_BASE_URL}
+                placeholderTextColor={colors.onSurfaceVariant}
+                style={[
+                  styles.tonalInput,
+                  {
+                    color: colors.onSurface,
+                    backgroundColor: colors.surfaceContainer,
+                  },
+                ]}
+              />
+              {serverMsg ? (
+                <Text
+                  style={[
+                    styles.rowSub,
+                    {
+                      color:
+                        serverOk === true
+                          ? callGreen
+                          : serverOk === false
+                            ? colors.error
+                            : colors.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  {serverMsg}
+                </Text>
+              ) : null}
+              <View style={styles.btnRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={testing}
+                  onPress={handleSaveAndTest}
+                  style={({ pressed }) => [
+                    styles.primaryPillFlex,
+                    {
+                      backgroundColor: colors.primary,
+                      opacity: testing ? 0.65 : pressed ? 0.88 : 1,
+                    },
+                  ]}
+                >
+                  {testing ? (
+                    <ActivityIndicator color={colors.onPrimary} size="small" />
+                  ) : (
+                    <Text style={[styles.primaryPillText, { color: colors.onPrimary }]}>
+                      Save & test
+                    </Text>
+                  )}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleResetUrl}
+                  style={({ pressed }) => [
+                    styles.secondaryPillFlex,
+                    {
+                      backgroundColor: colors.surfaceContainer,
+                      opacity: pressed ? 0.84 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.secondaryPillText, { color: colors.onSurface }]}>
+                    Reset
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* General & Privacy Group */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
+            General
+          </Text>
+          <View style={[styles.groupCard, { backgroundColor: colors.surfaceLow }]}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleReplayOnboarding}
+              style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+            >
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: colors.onSurface }]}>
+                  Replay onboarding
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                  View the welcome guide again
+                </Text>
+              </View>
+              <ChevronRight color={colors.onSurfaceVariant} />
+            </Pressable>
+
+            <View
+              style={[styles.divider, { backgroundColor: colors.outlineVariant }]}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={callSessions.length === 0}
+              onPress={handleClearCalls}
+              style={({ pressed }) => [
+                styles.row,
+                { opacity: callSessions.length === 0 ? 0.45 : pressed ? 0.7 : 1 },
+              ]}
+            >
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: colors.error }]}>
+                  Clear saved call reports
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.onSurfaceVariant }]}>
+                  {callSessions.length} report{callSessions.length === 1 ? '' : 's'} on this device
+                </Text>
+              </View>
             </Pressable>
           </View>
         </View>
 
-        {/* Data & Contacts */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surfaceLow, borderColor: colors.outlineVariant },
-          ]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
-            Contacts & data
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={handleGrantContacts}
-            style={[styles.outlineBtn, { borderColor: colors.outlineVariant }]}
-          >
-            <Text style={[styles.outlineBtnText, { color: colors.onSurface }]}>
-              Request / refresh contacts access
-            </Text>
-          </Pressable>
-          {contactsNote ? (
-            <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-              {contactsNote}
-            </Text>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            onPress={handleReplayOnboarding}
-            style={[styles.outlineBtn, { borderColor: colors.outlineVariant }]}
-          >
-            <Text style={[styles.outlineBtnText, { color: colors.onSurface }]}>
-              View intro card again
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={callSessions.length === 0}
-            onPress={handleClearCalls}
-            style={[
-              styles.outlineBtn,
-              {
-                borderColor: colors.outlineVariant,
-                opacity: callSessions.length === 0 ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.outlineBtnText, { color: colors.error }]}>
-              Clear saved call reports ({callSessions.length})
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Honest Platform Notes */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surfaceLow, borderColor: colors.outlineVariant },
-          ]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
-            Privacy & OS limits
-          </Text>
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            • Live detection activates only when you tap Start call on the Monitor
-            screen.
-          </Text>
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            • Android and iOS block direct cellular SIM call audio capture for
-            third-party apps; Phase 2 supports Equal AI-style cloud call-forwarding
-            or in-app VoIP.
-          </Text>
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            • Truecaller offers no public import API. Google Phone call logs require
-            a standalone Android Default Phone build.
-          </Text>
-        </View>
+        {/* Quiet Privacy Note */}
+        <Text style={[styles.footerNote, { color: colors.onSurfaceVariant }]}>
+          Detection only runs when you start a 15-second call check or pick a voice note. Android and iOS restrict third-party apps from tapping regular SIM call audio directly.
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -384,79 +493,159 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    padding: spacing.pageX,
-    gap: spacing.lg,
-    paddingBottom: spacing.xxxl,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 44,
+    gap: 20,
   },
-  card: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    gap: spacing.sm,
+  title: {
+    fontSize: 28,
+    fontWeight: '600',
+    letterSpacing: -0.5,
   },
-  sectionTitle: {
-    ...typography.titleMd,
+  section: {
+    gap: 8,
   },
-  bodyStrong: {
-    ...typography.bodyLg,
+  sectionLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 6,
+  },
+  groupCard: {
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  appearanceBody: {
+    padding: 18,
+    gap: 10,
+  },
+  segmentedTrack: {
+    flexDirection: 'row',
+    borderRadius: 9999,
+    padding: 4,
+    gap: 4,
+    marginTop: 4,
+  },
+  segmentedPill: {
+    flex: 1,
+    borderRadius: 9999,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedText: {
+    fontSize: 14,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    gap: 12,
+  },
+  rowColumn: {
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    gap: 10,
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  rowTitle: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  rowSub: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  rowAction: {
+    fontSize: 14,
     fontWeight: '600',
   },
-  metaLabel: {
-    ...typography.bodyMd,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 18,
+    marginRight: 18,
   },
-  metaMono: {
-    ...typography.monoSm,
-  },
-  segmentRow: {
+  chipRow: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
   },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: spacing.sm + 2,
-    borderWidth: 1,
-    borderRadius: radius.sm,
+  langChip: {
+    borderRadius: 9999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  langChipText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  inlineNote: {
+    fontSize: 13,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+    marginTop: -6,
+  },
+  serverHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  segmentText: {
-    ...typography.labelLg,
+  statusInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
-  input: {
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    ...typography.monoSm,
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 9999,
+  },
+  statusLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  tonalInput: {
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
   },
   btnRow: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
+    gap: 10,
+    marginTop: 2,
   },
-  primaryFlexBtn: {
+  primaryPillFlex: {
     flex: 2,
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.sm,
+    borderRadius: 9999,
+    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  primaryBtnText: {
-    ...typography.labelLg,
+  primaryPillText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
-  outlineFlexBtn: {
+  secondaryPillFlex: {
     flex: 1,
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
+    borderRadius: 9999,
+    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  outlineBtn: {
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    alignItems: 'center',
+  secondaryPillText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
-  outlineBtnText: {
-    ...typography.labelLg,
+  footerNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    paddingHorizontal: 6,
   },
 });
