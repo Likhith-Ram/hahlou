@@ -51,6 +51,7 @@ from src.config import (                      # noqa: F401
     MODEL_PATH,
     N_FFT,
     N_MELS,
+    NOISE_SNR_THRESHOLD_DB,
     SAMPLE_RATE,
     STREAM_HOP_SAMPLES,
     STREAM_HOP_S,
@@ -67,6 +68,15 @@ from src.model import (                        # noqa: F401
     load_model,
     run_inference,
 )
+from src.scoring import (                      # noqa: F401
+    adaptive_denoise,
+    detect_regime,
+    estimate_highband_ratio,
+    estimate_snr_db,
+)
+
+SNR_GATE_THRESHOLD_DB: float = NOISE_SNR_THRESHOLD_DB
+_NARROWBAND_CODEC_PROFILES = frozenset({"telephony_8k", "mulaw", "alaw", "amr_nb"})
 
 
 # ── Streaming pipeline ────────────────────────────────────────────────────
@@ -96,6 +106,9 @@ class WindowResult:
 
     latency_ms: float = 0.0
     """End-to-end processing latency for this window in milliseconds."""
+
+    regime: str = "wideband_clean"
+    """Detected acoustic regime for condition-aware calibration."""
 
 
 @dataclass
@@ -142,6 +155,8 @@ class StreamPipeline:
     window_samples: int = STREAM_WINDOW_SAMPLES
     hop_samples: int = STREAM_HOP_SAMPLES
     vad_rms_threshold: float = VAD_RMS_THRESHOLD
+    enable_adaptive_denoise: bool = False
+    codec_profile: Optional[str] = None
 
     # ── internal state (not constructor args) ─────────────────────────────
     _buffer: np.ndarray = field(init=False)
@@ -253,11 +268,24 @@ class StreamPipeline:
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 )
 
+        snr_db = estimate_snr_db(window, sr=SAMPLE_RATE)
+        proc_window = window
+        if self.enable_adaptive_denoise and snr_db < SNR_GATE_THRESHOLD_DB:
+            proc_window, _, _ = adaptive_denoise(window, sr=SAMPLE_RATE)
+
         _, mel_tensor, _ = preprocess_audio_array(
-            window, target_duration=STREAM_WINDOW_S
+            proc_window, target_duration=STREAM_WINDOW_S
         )
         prob_ai = run_inference(self.session, mel_tensor)
         verdict, risk_band, risk_css = classify(prob_ai)
+        highband_ratio = estimate_highband_ratio(window, sr=SAMPLE_RATE)
+        regime = detect_regime(snr_db, highband_ratio)
+        if (
+            self.codec_profile is not None
+            and self.codec_profile.strip().lower() in _NARROWBAND_CODEC_PROFILES
+            and snr_db >= SNR_GATE_THRESHOLD_DB
+        ):
+            regime = "narrowband_8k"
         return WindowResult(
             window_index=idx,
             prob_ai=prob_ai,
@@ -266,4 +294,5 @@ class StreamPipeline:
             risk_css=risk_css,
             is_silence=False,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            regime=regime,
         )

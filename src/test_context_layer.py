@@ -85,6 +85,77 @@ class TestContextAndFusion(unittest.TestCase):
         self.assertTrue(results[0].is_silence)
         self.assertEqual(results[0].prob_ai, 0.0)
 
+    def test_suspicious_links_detection_and_synergy(self):
+        samples = [
+            "Please open https://verify-bank-login.example/kyc to continue.",
+            "Check bit.ly/3xYz99 or tinyurl.com/kyc-now right away.",
+            "Visit t.co/abc123 and install bank-update.apk on your phone.",
+            "Click this link or link pe click karo to open your kyc link.",
+            "Open the apk link we just sent on SMS.",
+        ]
+        for text in samples:
+            res = self.analyzer.analyze_text(text)
+            self.assertIn(ThreatCategory.SUSPICIOUS_LINKS.value, res.detected_categories, text)
+            self.assertGreaterEqual(res.context_risk_score, 0.50)
+            self.assertTrue(res.recommended_advice)
+
+        benign = self.analyzer.analyze_text("Let us meet at the coffee shop tomorrow morning.")
+        self.assertNotIn(ThreatCategory.SUSPICIOUS_LINKS.value, benign.detected_categories)
+
+        # Synergy with urgency/authority escalates to CRITICAL + immediate alert
+        combo = self.analyzer.analyze_text(
+            "Cyber crime notice: your account will be blocked immediately, click this link bit.ly/kyc-fix."
+        )
+        self.assertIn(ThreatCategory.SUSPICIOUS_LINKS.value, combo.detected_categories)
+        self.assertIn(ThreatCategory.URGENCY_COERCION.value, combo.detected_categories)
+        self.assertIn(ThreatCategory.AUTHORITY_IMPERSONATION.value, combo.detected_categories)
+        self.assertEqual(combo.threat_level, "CRITICAL")
+        self.assertTrue(combo.requires_immediate_alert)
+
+    def test_fusion_emergency_and_link_chips(self):
+        em_ctx = self.analyzer.analyze_text("Your son is in hospital after an accident, send bail money fast.")
+        em_fused = self.fusion.fuse(prob_ai=0.20, context=em_ctx)
+        self.assertIn("Emergency Impersonation", em_fused.evidence_chips)
+
+        link_ctx = self.analyzer.analyze_text("Open bit.ly/kyc-update immediately via this kyc link.")
+        link_fused = self.fusion.fuse(prob_ai=0.20, context=link_ctx)
+        self.assertIn("Suspicious Link", link_fused.evidence_chips)
+
+    def test_fusion_stir_shaken_and_reputation_risk(self):
+        clean_ctx = self.analyzer.analyze_text("Hello, how are you today?")
+        scam_ctx = self.analyzer.analyze_text("Share the OTP code right now or your account will be blocked.")
+
+        # Attestation C with suspicious acoustic/context adds +0.06 and chip
+        base_mid = self.fusion.fuse(prob_ai=0.50, context=clean_ctx)
+        c_mid = self.fusion.fuse(prob_ai=0.50, context=clean_ctx, stir_shaken_attestation="C")
+        self.assertIn("Unverified Caller Attestation", c_mid.evidence_chips)
+        self.assertAlmostEqual(c_mid.overall_risk_score, round(base_mid.overall_risk_score + 0.06, 4), places=4)
+
+        # Attestation C with very low acoustic and context does not add +0.06 or false chip
+        c_low = self.fusion.fuse(prob_ai=0.10, context=clean_ctx, stir_shaken_attestation="C")
+        base_low = self.fusion.fuse(prob_ai=0.10, context=clean_ctx)
+        self.assertEqual(c_low.overall_risk_score, base_low.overall_risk_score)
+        self.assertNotIn("Unverified Caller Attestation", c_low.evidence_chips)
+
+        # Attestation A adds STIR/SHAKEN Verified unless caller_is_trusted is False,
+        # and never hides strong scams or synthetic clones.
+        a_scam = self.fusion.fuse(prob_ai=0.85, context=scam_ctx, stir_shaken_attestation="A")
+        self.assertIn("STIR/SHAKEN Verified", a_scam.evidence_chips)
+        self.assertEqual(a_scam.verdict, FusedVerdict.CRITICAL_FRAUD)
+        self.assertTrue(a_scam.should_alert_user)
+
+        a_untrusted = self.fusion.fuse(
+            prob_ai=0.20, context=clean_ctx, caller_is_trusted=False, stir_shaken_attestation="A"
+        )
+        self.assertNotIn("STIR/SHAKEN Verified", a_untrusted.evidence_chips)
+
+        # Reputation risk >= 0.70 boosts score modestly and adds Flagged Number chip
+        flagged = self.fusion.fuse(prob_ai=0.35, context=clean_ctx, reputation_risk=0.85)
+        unflagged = self.fusion.fuse(prob_ai=0.35, context=clean_ctx, reputation_risk=0.40)
+        self.assertIn("Flagged Number", flagged.evidence_chips)
+        self.assertNotIn("Flagged Number", unflagged.evidence_chips)
+        self.assertGreater(flagged.overall_risk_score, unflagged.overall_risk_score)
+
 
 if __name__ == "__main__":
     unittest.main()

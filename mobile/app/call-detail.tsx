@@ -1,16 +1,17 @@
 /**
- * app/call-detail.tsx — Post-call & scan detail report modal.
+ * app/call-detail.tsx — Post-call & scan detail report modal (Pixel Blue · Borderless Tonal).
  *
  * Shows final risk score, tier, duration, caller metadata, transcript,
- * recorded audio reference, and safety guidance.
+ * playable local audio clip (via expo-audio), OS share report, and guidance.
  */
 
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import { FlatWaveform } from '@/components/EditorialChrome';
-import { radius, spacing, typography } from '@/constants/Colors';
+import { radius } from '@/constants/Colors';
 import { useApp } from '@/context/AppContext';
 import { tierLabel, type InterventionTier } from '@/services/api';
 
@@ -24,6 +25,12 @@ function formatDuration(seconds: number): string {
 export default function CallDetailScreen() {
   const router = useRouter();
   const { colors, callSessions } = useApp();
+
+  const callGreen = colors.callGreen;
+  const warnBg = colors.warnContainer;
+  const dangerBg = colors.dangerContainer;
+  const safeBg = colors.safeContainer;
+
   const params = useLocalSearchParams<{
     sessionId?: string;
     title?: string;
@@ -38,21 +45,35 @@ export default function CallDetailScreen() {
     ? callSessions.find((s) => s.id === params.sessionId)
     : undefined;
 
+  const [shareNote, setShareNote] = useState<string | null>(null);
+
+  const player = useAudioPlayer(session?.audioUri ?? null);
+  const playerStatus = useAudioPlayerStatus(player);
+
   const score = session ? session.score : Number(params.score ?? 0);
   const tier: InterventionTier = session
     ? session.tier
     : (params.tier as InterventionTier) ||
       (score >= 80 ? 'INTERVENE' : score >= 40 ? 'CHALLENGE' : 'MONITOR');
+
   const accent =
     tier === 'INTERVENE'
-      ? colors.tertiary
+      ? colors.error
       : tier === 'CHALLENGE'
         ? colors.secondary
-        : colors.primary;
+        : callGreen;
+  const badgeBg =
+    tier === 'INTERVENE'
+      ? dangerBg
+      : tier === 'CHALLENGE'
+        ? warnBg
+        : safeBg;
   const waveTone =
     tier === 'INTERVENE' ? 'intervene' : tier === 'CHALLENGE' ? 'challenge' : 'calm';
 
-  const title = session ? session.calleeName || session.calleeNumber || 'Protected call' : params.title || 'Audio scan';
+  const title = session
+    ? session.calleeName || session.calleeNumber || 'Protected call'
+    : params.title || 'Audio scan';
   const subtitle = session
     ? session.calleeNumber || 'In-app session'
     : params.subtitle || 'Uploaded audio file';
@@ -61,26 +82,60 @@ export default function CallDetailScreen() {
     ? new Date(session.startedAt).toLocaleString()
     : params.timestamp || '';
 
+  const fallbackGuidance =
+    tier === 'INTERVENE'
+      ? [
+          'Do not share OTPs, UPI PINs, or bank credentials.',
+          'Hang up and verify the caller directly using an official number.',
+        ]
+      : tier === 'CHALLENGE'
+        ? ['Pause and confirm the caller through a trusted secondary channel.']
+        : ['No high-risk AI synthesis or scam patterns flagged in this check.'];
+
+  const guidanceItems =
+    session && session.guidance.length > 0 ? session.guidance : fallbackGuidance;
+
+  const handleTogglePlayback = () => {
+    if (!session?.audioUri) return;
+    if (playerStatus.playing) {
+      player.pause();
+    } else {
+      if (
+        playerStatus.duration > 0 &&
+        playerStatus.currentTime >= playerStatus.duration - 0.1
+      ) {
+        player.seekTo(0);
+      }
+      player.play();
+    }
+  };
+
+  const handleShareReport = async () => {
+    const lines = [
+      `Hahlou Call Report: ${title}`,
+      `Verdict: ${tierLabel(tier)} (${Math.round(score)}/100 risk)`,
+      `Summary: ${verdict}`,
+      session?.transcript?.trim() ? `Transcript: ${session.transcript.trim()}` : '',
+    ].filter(Boolean);
+    try {
+      await Share.share({ message: lines.join('\n') });
+    } catch {
+      setShareNote('Unable to open share sheet on this device.');
+    }
+  };
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={styles.content}
     >
-      {/* Header Summary */}
-      <View
-        style={[
-          styles.section,
-          {
-            backgroundColor: colors.surfaceLow,
-            borderColor: colors.outlineVariant,
-          },
-        ]}
-      >
+      {/* Header Summary Card */}
+      <View style={[styles.card, { backgroundColor: colors.surfaceLow }]}>
         <View style={styles.rowBetween}>
           <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
             {session ? 'Post-call report' : 'Audio scan report'}
           </Text>
-          <View style={[styles.badge, { borderColor: accent }]}>
+          <View style={[styles.badgePill, { backgroundColor: badgeBg }]}>
             <Text style={[styles.badgeText, { color: accent }]}>
               {tierLabel(tier)}
             </Text>
@@ -88,24 +143,26 @@ export default function CallDetailScreen() {
         </View>
 
         <Text style={[styles.title, { color: colors.onSurface }]}>{title}</Text>
-        <Text style={[styles.metaMono, { color: colors.onSurfaceVariant }]}>
+        <Text style={[styles.metaSub, { color: colors.onSurfaceVariant }]}>
           {subtitle}
           {session ? ` · ${formatDuration(session.durationS)}` : ''}
         </Text>
         {timestamp ? (
-          <Text style={[styles.metaLabel, { color: colors.outline }]}>
+          <Text style={[styles.metaSmall, { color: colors.onSurfaceVariant }]}>
             {timestamp}
           </Text>
         ) : null}
 
-        <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} />
+        <View
+          style={[styles.divider, { backgroundColor: colors.outlineVariant }]}
+        />
 
         <View style={styles.rowBetween}>
           <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
             Risk score
           </Text>
           <Text style={[styles.scoreValue, { color: accent }]}>
-            {Math.round(score)}/100
+            {Math.round(score)} / 100
           </Text>
         </View>
         <Text style={[styles.verdictText, { color: colors.onSurface }]}>
@@ -124,7 +181,7 @@ export default function CallDetailScreen() {
             {session.evidenceChips.map((chip) => (
               <View
                 key={chip}
-                style={[styles.chip, { borderColor: colors.outlineVariant }]}
+                style={[styles.chip, { backgroundColor: colors.surfaceContainer }]}
               >
                 <Text style={[styles.chipText, { color: colors.onSurface }]}>
                   {chip}
@@ -137,155 +194,226 @@ export default function CallDetailScreen() {
 
       {/* Transcript */}
       {session ? (
-        <View
-          style={[
-            styles.section,
-            {
-              backgroundColor: colors.surfaceLow,
-              borderColor: colors.outlineVariant,
-            },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: colors.surfaceLow }]}>
           <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
             Transcript
           </Text>
           <Text style={[styles.bodyText, { color: colors.onSurface }]}>
             {session.transcript.trim()
               ? session.transcript
-              : 'No transcript captured for this session. Live speech-to-text connects in Phase 2.'}
+              : 'No phrase cues or transcript captured during this check.'}
           </Text>
         </View>
       ) : null}
 
-      {/* Audio */}
+      {/* Local Audio Clip Preview */}
       {session ? (
-        <View
-          style={[
-            styles.section,
-            {
-              backgroundColor: colors.surfaceLow,
-              borderColor: colors.outlineVariant,
-            },
-          ]}
-        >
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            Audio recording
-          </Text>
-          <Text style={[styles.bodyText, { color: colors.onSurfaceVariant }]}>
-            {session.audioUri
-              ? `Last recorded chunk saved locally (${session.chunksAnalyzed} clips analyzed):\n${session.audioUri}`
-              : 'No audio recording was captured on this device during the session.'}
-          </Text>
+        <View style={[styles.card, { backgroundColor: colors.surfaceLow }]}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
+              Captured audio
+            </Text>
+            <Text style={[styles.metaSmall, { color: colors.onSurfaceVariant }]}>
+              {session.chunksAnalyzed} clip{session.chunksAnalyzed === 1 ? '' : 's'} analyzed
+            </Text>
+          </View>
+          {session.audioUri ? (
+            <View style={styles.playbackRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleTogglePlayback}
+                style={[
+                  styles.playPill,
+                  { backgroundColor: colors.primaryContainer },
+                ]}
+              >
+                <Text style={[styles.playPillText, { color: colors.primary }]}>
+                  {playerStatus.playing ? 'Pause clip' : 'Play last clip'}
+                </Text>
+              </Pressable>
+              <Text style={[styles.metaSmall, { color: colors.onSurfaceVariant }]}>
+                {formatDuration(playerStatus.currentTime)} /{' '}
+                {formatDuration(playerStatus.duration)}
+              </Text>
+            </View>
+          ) : (
+            <Text style={[styles.bodyText, { color: colors.onSurfaceVariant }]}>
+              No audio clip stored on this device for this check.
+            </Text>
+          )}
         </View>
       ) : null}
 
       {/* Guidance */}
-      {session && session.guidance.length > 0 ? (
-        <View
-          style={[
-            styles.section,
+      <View style={[styles.card, { backgroundColor: colors.surfaceLow }]}>
+        <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
+          Recommended action
+        </Text>
+        {guidanceItems.map((g, idx) => (
+          <Text key={idx} style={[styles.bodyText, { color: colors.onSurface }]}>
+            • {g}
+          </Text>
+        ))}
+      </View>
+
+      {shareNote ? (
+        <Text style={[styles.metaSmall, { color: colors.onSurfaceVariant }]}>
+          {shareNote}
+        </Text>
+      ) : null}
+
+      {/* Bottom Pill Actions */}
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={handleShareReport}
+          style={({ pressed }) => [
+            styles.secondaryPill,
             {
-              backgroundColor: colors.surfaceLow,
-              borderColor: colors.outlineVariant,
+              backgroundColor: colors.surfaceContainer,
+              opacity: pressed ? 0.84 : 1,
             },
           ]}
         >
-          <Text style={[styles.metaLabel, { color: colors.onSurfaceVariant }]}>
-            Recommended action
+          <Text style={[styles.secondaryPillText, { color: colors.onSurface }]}>
+            Share report
           </Text>
-          {session.guidance.map((g, idx) => (
-            <Text key={idx} style={[styles.bodyText, { color: colors.onSurface }]}>
-              • {g}
-            </Text>
-          ))}
-        </View>
-      ) : null}
+        </Pressable>
 
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.back()}
-        style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
-      >
-        <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
-          Done
-        </Text>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.back()}
+          style={({ pressed }) => [
+            styles.primaryPill,
+            { backgroundColor: colors.primary, opacity: pressed ? 0.88 : 1 },
+          ]}
+        >
+          <Text style={[styles.primaryPillText, { color: colors.onPrimary }]}>
+            Done
+          </Text>
+        </Pressable>
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
-    padding: spacing.pageX,
-    gap: spacing.lg,
-    paddingBottom: spacing.xxxl,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 40,
+    gap: 16,
   },
-  section: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    gap: spacing.sm,
+  card: {
+    borderRadius: 20,
+    padding: 18,
+    gap: 10,
   },
   rowBetween: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  badge: {
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
+  badgePill: {
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   badgeText: {
-    ...typography.labelSm,
+    fontSize: 12,
+    fontWeight: '600',
   },
   title: {
-    ...typography.headlineLg,
+    fontSize: 24,
+    fontWeight: '600',
+    letterSpacing: -0.4,
   },
   metaLabel: {
-    ...typography.labelMd,
+    fontSize: 13,
+    fontWeight: '600',
   },
-  metaMono: {
-    ...typography.monoSm,
+  metaSub: {
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  metaSmall: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   divider: {
-    height: 1,
-    marginVertical: spacing.xs,
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 4,
   },
   scoreValue: {
-    ...typography.monoLg,
+    fontSize: 26,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   verdictText: {
-    ...typography.bodyLg,
+    fontSize: 15,
+    fontWeight: '500',
+    lineHeight: 21,
   },
   block: {
-    gap: spacing.sm,
+    gap: 8,
   },
   chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    gap: 8,
   },
   chip: {
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   chipText: {
-    ...typography.labelMd,
+    fontSize: 12,
+    fontWeight: '500',
   },
   bodyText: {
-    ...typography.bodyMd,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  primaryBtn: {
-    paddingVertical: spacing.md,
-    borderRadius: radius.sm,
+  playbackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 4,
+  },
+  playPill: {
+    borderRadius: radius.full,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  playPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  actions: {
+    gap: 10,
+    marginTop: 4,
+  },
+  primaryPill: {
+    width: '100%',
+    borderRadius: radius.full,
+    paddingVertical: 15,
     alignItems: 'center',
   },
-  primaryBtnText: {
-    ...typography.labelLg,
+  primaryPillText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  secondaryPill: {
+    width: '100%',
+    borderRadius: radius.full,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  secondaryPillText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

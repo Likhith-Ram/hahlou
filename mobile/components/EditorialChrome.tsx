@@ -1,11 +1,11 @@
 /**
- * components/EditorialChrome.tsx — Theme-aware shared header and flat waveform.
+ * components/EditorialChrome.tsx — Theme-aware borderless header and tonal waveform.
  */
 
-import { SymbolView } from 'expo-symbols';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { HahlouMark } from '@/components/HahlouLogo';
 import { spacing, typography } from '@/constants/Colors';
 import { useApp } from '@/context/AppContext';
 
@@ -17,7 +17,7 @@ interface EditorialHeaderProps {
 
 export function EditorialHeader({
   title = 'Hahlou',
-  rightText = 'HI · TA · TE · EN',
+  rightText,
   rightSlot,
 }: EditorialHeaderProps) {
   const { colors } = useApp();
@@ -27,26 +27,21 @@ export function EditorialHeader({
       style={[
         styles.header,
         {
-          borderBottomColor: colors.outlineVariant,
           backgroundColor: colors.surface,
         },
       ]}
     >
       <View style={styles.brandRow}>
-        <SymbolView
-          name={{ ios: 'shield.fill', android: 'shield', web: 'shield' }}
-          tintColor={colors.primary}
-          size={17}
-        />
+        <HahlouMark size={26} />
         <Text style={[styles.brandTitle, { color: colors.onSurface }]}>
           {title}
         </Text>
       </View>
-      {rightSlot ?? (
+      {rightSlot ?? (rightText ? (
         <Text style={[styles.langTag, { color: colors.onSurfaceVariant }]}>
           {rightText}
         </Text>
-      )}
+      ) : null)}
     </View>
   );
 }
@@ -113,7 +108,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.pageX,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
-    borderBottomWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -148,5 +142,6 @@ const styles = StyleSheet.create({
   },
   bar: {
     width: 2,
+    borderRadius: 1,
   },
 });

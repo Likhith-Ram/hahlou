@@ -124,6 +124,24 @@ THREAT_PATTERNS: List[ThreatPattern] = [
         description="Caller claims a family member is injured, arrested, or in danger.",
         advice="Hang up immediately and contact your family member directly on their known phone number.",
     ),
+    # 7. Suspicious / Phishing Links & Malicious APKs
+    ThreatPattern(
+        category=ThreatCategory.SUSPICIOUS_LINKS,
+        pattern=re.compile(
+            r"(?:https?://[^\s<>\"'\])]+|"
+            r"\b(?:bit\.ly|tinyurl(?:\.com)?|t\.co|goo\.gl|rb\.gy|is\.gd|cutt\.ly|shorturl\.at|ow\.ly)"
+            r"(?:/[^\s<>\"'\])]+)?(?!\w)|"
+            r"(?:[\w.-]+)?\.apk\b|"
+            r"\b(?:click[-\s]+(?:on[-\s]+)?(?:(?:this|the|that)[-\s]+)?link|"
+            r"open[-\s]+(?:this|the)[-\s]+link|"
+            r"link[-\s]+(?:pe|par)[-\s]+click[-\s]+karo|"
+            r"(?:kyc|apk|reward|prize|refund|payment|verification|bank(?:ing)?|update|claim)[-\s]+link)\b)",
+            re.IGNORECASE,
+        ),
+        weight=0.60,
+        description="Caller is directing you to open a shortened, phishing, or malicious APK link.",
+        advice="NEVER click unverified links or install .apk files sent during a call. Always use your bank's or service's official app directly.",
+    ),
 ]
 
 
@@ -155,6 +173,9 @@ _SYNERGY_RULES: tuple[tuple[FrozenSet[ThreatCategory], float], ...] = (
     (frozenset({ThreatCategory.REMOTE_ACCESS_MALWARE, ThreatCategory.AUTHORITY_IMPERSONATION}), 0.25),
     (frozenset({ThreatCategory.OTP_CREDENTIAL_THEFT, ThreatCategory.URGENCY_COERCION}), 0.20),
     (frozenset({ThreatCategory.FINANCIAL_EXTORTION, ThreatCategory.AUTHORITY_IMPERSONATION}), 0.20),
+    (frozenset({ThreatCategory.SUSPICIOUS_LINKS, ThreatCategory.URGENCY_COERCION}), 0.20),
+    (frozenset({ThreatCategory.SUSPICIOUS_LINKS, ThreatCategory.AUTHORITY_IMPERSONATION}), 0.20),
+    (frozenset({ThreatCategory.SUSPICIOUS_LINKS, ThreatCategory.FINANCIAL_EXTORTION}), 0.15),
 )
 
 

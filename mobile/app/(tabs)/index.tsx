@@ -1,9 +1,9 @@
 /**
- * app/(tabs)/index.tsx — Recents (Google Phone–style call log + Hahlou scans).
+ * app/(tabs)/index.tsx — Recents (Pixel Blue · Borderless Tonal Google Phone dialer).
  *
- * Shows onboarding once on first launch, live shield status strip with exact
- * backend URL & retry, quick actions, and a linear filterable feed combining
- * post-call sessions and backend audio scans.
+ * Features a Google Phone pill search bar with HahlouMark and user avatar
+ * shortcut to Settings, compact tonal filter pills, calm offline notice with
+ * retry, and borderless tonal call/scan rows with quiet inline risk pills.
  */
 
 import { Redirect, useFocusEffect, useRouter } from 'expo-router';
@@ -11,36 +11,41 @@ import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
+  Linking,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { EditorialHeader } from '@/components/EditorialChrome';
-import { radius, spacing, typography } from '@/constants/Colors';
+import { HahlouMark } from '@/components/HahlouLogo';
+import { radius, spacing } from '@/constants/Colors';
 import { useApp } from '@/context/AppContext';
 import {
   ApiError,
   checkHealth,
-  getApiBaseUrl,
   getHistory,
+  getMyScansV2,
+  listTelecomSessionsV2,
   mapEntryToTier,
   tierLabel,
-  type HealthResponse,
   type HistoryEntry,
   type InterventionTier,
+  type ScanHistoryItemV2,
+  type TelephonySessionReadV2,
 } from '@/services/api';
 
-type FilterKind = 'all' | 'risk' | 'calls' | 'scans';
+type FilterKind = 'all' | 'calls' | 'scans' | 'flagged';
 
 interface FeedItem {
   id: string;
   kind: 'call' | 'scan';
   title: string;
   subtitle: string;
+  phone?: string;
   timestampMs: number;
   timestampLabel: string;
   score: number;
@@ -49,43 +54,135 @@ interface FeedItem {
   sessionId?: string;
 }
 
-function formatDuration(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+const AVATAR_TINTS_LIGHT = [
+  { bg: '#D3E3FD', fg: '#041E49' },
+  { bg: '#C4EED0', fg: '#072711' },
+  { bg: '#FDE293', fg: '#3F2E00' },
+  { bg: '#FAD2CF', fg: '#410E0B' },
+  { bg: '#E9DDFF', fg: '#21005D' },
+  { bg: '#C2E7FF', fg: '#001D35' },
+];
+
+const AVATAR_TINTS_DARK = [
+  { bg: '#004A77', fg: '#C2E7FF' },
+  { bg: '#0F5223', fg: '#C4EED0' },
+  { bg: '#5C4200', fg: '#FDE293' },
+  { bg: '#601410', fg: '#F2B8B5' },
+  { bg: '#4A3474', fg: '#E9DDFF' },
+  { bg: '#004A61', fg: '#A8E0F4' },
+];
+
+function getAvatarTint(seed: string, isDark: boolean) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const palette = isDark ? AVATAR_TINTS_DARK : AVATAR_TINTS_LIGHT;
+  return palette[Math.abs(hash) % palette.length];
+}
+
+function getInitials(label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return '#';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function formatDayTime(d: Date): string {
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const isToday =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (isToday) return `Today, ${time}`;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 export default function RecentsScreen() {
   const router = useRouter();
-  const { colors, hasSeenOnboarding, callSessions, user } = useApp();
+  const {
+    colors,
+    resolvedTheme,
+    hasSeenOnboarding,
+    callSessions,
+    user,
+    isAuthenticatedV2,
+  } = useApp();
+  const isDark = resolvedTheme === 'dark';
 
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const warnBg = colors.warnContainer;
+  const warnFg = colors.secondary;
+  const dangerBg = colors.dangerContainer;
+  const dangerFg = colors.error;
+
   const [scans, setScans] = useState<HistoryEntry[]>([]);
-  const [offlineError, setOfflineError] = useState<string | null>(null);
+  const [v2Scans, setV2Scans] = useState<ScanHistoryItemV2[]>([]);
+  const [v2Sessions, setV2Sessions] = useState<TelephonySessionReadV2[]>([]);
+  const [offline, setOffline] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<FilterKind>('all');
+  const [query, setQuery] = useState('');
 
   const loadFeed = useCallback(async () => {
     try {
-      const [h, hist] = await Promise.all([
-        checkHealth(),
-        getHistory(50, 0).catch(() => null),
-      ]);
-      setHealth(h);
-      setScans(hist?.entries ?? []);
-      setOfflineError(null);
-    } catch (err: any) {
-      setHealth(null);
-      setOfflineError(
-        err instanceof ApiError
-          ? err.detail
-          : `Backend unreachable at ${getApiBaseUrl()}`,
+      const healthRes = await checkHealth().catch(() => null);
+      if (!healthRes) {
+        setOffline(true);
+        setHistoryError(null);
+        return;
+      }
+      setOffline(false);
+
+      if (isAuthenticatedV2) {
+        const [scansRes, sessionsRes] = await Promise.allSettled([
+          getMyScansV2(50),
+          listTelecomSessionsV2(30, 0),
+        ]);
+        if (scansRes.status === 'fulfilled') {
+          setV2Scans(scansRes.value.items);
+          setScans([]);
+          setHistoryError(null);
+        } else {
+          const err = scansRes.reason;
+          setHistoryError(
+            err instanceof ApiError ? err.detail : 'Could not load scan history.',
+          );
+        }
+        if (sessionsRes.status === 'fulfilled') {
+          setV2Sessions(sessionsRes.value);
+        }
+        return;
+      }
+
+      const histResult = await getHistory(50, 0).then(
+        (val) => ({ status: 'fulfilled' as const, value: val }),
+        (reason) => ({ status: 'rejected' as const, reason }),
       );
+      if (histResult.status === 'fulfilled') {
+        setScans(histResult.value.entries);
+        setV2Scans([]);
+        setV2Sessions([]);
+        setHistoryError(null);
+      } else {
+        const err = histResult.reason;
+        const detail =
+          err instanceof ApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : 'Could not load scan history.';
+        setHistoryError(detail);
+      }
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [isAuthenticatedV2]);
 
   useFocusEffect(
     useCallback(() => {
@@ -98,11 +195,14 @@ export default function RecentsScreen() {
   const feedItems = useMemo<FeedItem[]>(() => {
     const fromCalls: FeedItem[] = callSessions.map((c) => {
       const d = new Date(c.startedAt);
+      const dayTime = formatDayTime(d);
+      const suffix = c.transcript.trim() ? 'Transcript' : 'Protected';
       return {
         id: `call-${c.id}`,
         kind: 'call',
         title: c.calleeName || c.calleeNumber || 'Protected call',
-        subtitle: `Protected call · ${formatDuration(c.durationS)}${c.transcript.trim() ? ' · Transcript' : ''}`,
+        subtitle: dayTime ? `${dayTime} · ${suffix}` : suffix,
+        phone: c.calleeNumber || undefined,
         timestampMs: Number.isNaN(d.getTime()) ? 0 : d.getTime(),
         timestampLabel: Number.isNaN(d.getTime())
           ? ''
@@ -117,62 +217,104 @@ export default function RecentsScreen() {
     const fromScans: FeedItem[] = scans.map((e) => {
       const d = e.timestamp ? new Date(e.timestamp) : null;
       const tier = mapEntryToTier(e);
+      const dayLabel =
+        d && !Number.isNaN(d.getTime())
+          ? d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+          : '';
       return {
         id: `scan-${e.id}`,
         kind: 'scan',
         title: e.filename || 'Audio clip',
-        subtitle: `Audio scan · ${e.verdict}`,
+        subtitle: dayLabel ? `${dayLabel} · Audio scan` : 'Audio scan',
         timestampMs: d && !Number.isNaN(d.getTime()) ? d.getTime() : 0,
-        timestampLabel:
-          d && !Number.isNaN(d.getTime())
-            ? d.toLocaleDateString([], { month: 'short', day: 'numeric' })
-            : '',
+        timestampLabel: dayLabel,
         score: Math.round(e.confidence_pct),
         tier,
         verdict: e.risk_band || e.verdict,
       };
     });
 
-    const merged = [...fromCalls, ...fromScans].sort(
+    const fromV2Sessions: FeedItem[] = v2Sessions.map((s) => {
+      const d = s.started_at ? new Date(s.started_at) : null;
+      const dayTime = d ? formatDayTime(d) : '';
+      const status = s.session_status.toLowerCase();
+      const tier: InterventionTier =
+        status === 'terminated'
+          ? 'INTERVENE'
+          : status === 'challenged'
+            ? 'CHALLENGE'
+            : 'MONITOR';
+      return {
+        id: `tele-${s.id}`,
+        kind: 'call',
+        title: s.claimed_identity || s.caller_phone || 'Screened call',
+        subtitle: dayTime ? `${dayTime} · ${s.session_status}` : s.session_status,
+        phone: s.caller_phone || undefined,
+        timestampMs: d && !Number.isNaN(d.getTime()) ? d.getTime() : 0,
+        timestampLabel:
+          d && !Number.isNaN(d.getTime())
+            ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '',
+        score: status === 'terminated' ? 85 : status === 'challenged' ? 55 : 15,
+        tier,
+        verdict: `Session ${s.session_status}`,
+      };
+    });
+
+    const fromV2Scans: FeedItem[] = v2Scans.map((s) => {
+      const d = s.scanned_at ? new Date(s.scanned_at) : null;
+      const score = Math.round(s.impersonation_risk_score);
+      const v = s.verdict.toLowerCase();
+      const tier: InterventionTier =
+        v === 'synthetic_clone' || score >= 80
+          ? 'INTERVENE'
+          : v === 'suspicious' || score >= 40
+            ? 'CHALLENGE'
+            : 'MONITOR';
+      const dayLabel =
+        d && !Number.isNaN(d.getTime())
+          ? d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+          : '';
+      return {
+        id: `v2scan-${s.id}`,
+        kind: 'scan',
+        title: `scan_${s.id.slice(0, 8)}`,
+        subtitle: dayLabel ? `${dayLabel} · ${s.language || 'Audio scan'}` : 'Audio scan',
+        timestampMs: d && !Number.isNaN(d.getTime()) ? d.getTime() : 0,
+        timestampLabel: dayLabel,
+        score,
+        tier,
+        verdict: s.verdict,
+      };
+    });
+
+    const merged = [...fromCalls, ...fromV2Sessions, ...fromV2Scans, ...fromScans].sort(
       (a, b) => b.timestampMs - a.timestampMs,
     );
 
-    if (filter === 'risk') {
-      return merged.filter((x) => x.tier === 'INTERVENE' || x.tier === 'CHALLENGE');
-    }
-    if (filter === 'calls') {
-      return merged.filter((x) => x.kind === 'call');
-    }
-    if (filter === 'scans') {
-      return merged.filter((x) => x.kind === 'scan');
-    }
-    return merged;
-  }, [callSessions, scans, filter]);
+    const q = query.trim().toLowerCase();
+
+    return merged.filter((item) => {
+      if (filter === 'calls' && item.kind !== 'call') return false;
+      if (filter === 'scans' && item.kind !== 'scan') return false;
+      if (filter === 'flagged' && item.tier !== 'INTERVENE' && item.tier !== 'CHALLENGE') {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.subtitle.toLowerCase().includes(q) ||
+        (item.phone && item.phone.toLowerCase().includes(q)) ||
+        item.verdict.toLowerCase().includes(q)
+      );
+    });
+  }, [callSessions, v2Sessions, v2Scans, scans, filter, query]);
 
   if (!hasSeenOnboarding) {
     return <Redirect href="/onboarding" />;
   }
 
-  const isHealthy = health?.status === 'healthy' && health.model_loaded;
-  const statusColor = offlineError
-    ? colors.error
-    : isHealthy
-      ? colors.primary
-      : colors.secondary;
-  const statusText = offlineError
-    ? 'Engine offline'
-    : !health
-      ? 'Checking engine…'
-      : isHealthy
-        ? 'Shield ready · model loaded'
-        : 'Model unavailable';
-
-  const tierAccent = (tier: InterventionTier) =>
-    tier === 'INTERVENE'
-      ? colors.tertiary
-      : tier === 'CHALLENGE'
-        ? colors.secondary
-        : colors.primary;
+  const userInitials = user?.name ? getInitials(user.name) : 'U';
 
   const openItem = (item: FeedItem) => {
     router.push({
@@ -195,11 +337,6 @@ export default function RecentsScreen() {
       style={[styles.safeArea, { backgroundColor: colors.background }]}
       edges={['top']}
     >
-      <EditorialHeader
-        title="Recents"
-        rightText={user?.name ? user.name.split(' ')[0] : 'Guest'}
-      />
-
       <FlatList
         data={feedItems}
         keyExtractor={(item) => item.id}
@@ -214,109 +351,78 @@ export default function RecentsScreen() {
           />
         }
         contentContainerStyle={styles.listContent}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListHeaderComponent={
           <View style={styles.headerStack}>
-            {/* Shield status strip */}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (offlineError) {
-                  setRefreshing(true);
-                  loadFeed();
-                } else {
-                  router.push('/(tabs)/settings');
-                }
-              }}
+            {/* Google Phone Pill Search Bar */}
+            <View
               style={[
-                styles.statusCard,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderColor: colors.outlineVariant,
-                },
+                styles.searchBar,
+                { backgroundColor: colors.surfaceContainer },
               ]}
             >
-              <View style={styles.statusRow}>
-                <View style={[styles.dot, { backgroundColor: statusColor }]} />
-                <Text style={[styles.statusLabel, { color: statusColor }]}>
-                  {statusText}
-                </Text>
-                <Text style={[styles.statusAction, { color: colors.onSurfaceVariant }]}>
-                  {offlineError ? 'Tap to retry' : 'Server'}
-                </Text>
+              <View style={styles.brandSlot}>
+                <HahlouMark size={20} />
               </View>
-              {offlineError ? (
-                <Text
-                  style={[styles.errorLine, { color: colors.error }]}
-                  numberOfLines={2}
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search contacts & calls"
+                placeholderTextColor={colors.onSurfaceVariant}
+                accessibilityLabel="Search contacts and calls"
+                returnKeyType="search"
+                style={[styles.searchInput, { color: colors.onSurface }]}
+              />
+              {query.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  onPress={() => setQuery('')}
+                  style={styles.clearBtn}
                 >
-                  {offlineError}
-                </Text>
-              ) : (
-                <Text style={[styles.statusSub, { color: colors.onSurfaceVariant }]}>
-                  {getApiBaseUrl()}
-                </Text>
-              )}
-            </Pressable>
-
-            {/* Quick Actions */}
-            <View style={styles.quickRow}>
+                  <SymbolView
+                    name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+                    tintColor={colors.onSurfaceVariant}
+                    size={18}
+                  />
+                </Pressable>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
-                onPress={() => router.push('/(tabs)/monitor')}
-                style={[styles.quickPrimary, { backgroundColor: colors.primary }]}
-              >
-                <SymbolView
-                  name={{ ios: 'phone.badge.checkmark', android: 'security', web: 'security' }}
-                  tintColor={colors.onPrimary}
-                  size={16}
-                />
-                <Text style={[styles.quickPrimaryText, { color: colors.onPrimary }]}>
-                  Protected call
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(tabs)/analyze')}
+                accessibilityLabel="Open settings"
+                onPress={() => router.push('/(tabs)/settings')}
                 style={[
-                  styles.quickSecondary,
-                  {
-                    borderColor: colors.outlineVariant,
-                    backgroundColor: colors.surfaceLowest,
-                  },
+                  styles.avatarBtn,
+                  { backgroundColor: colors.primaryContainer },
                 ]}
               >
-                <SymbolView
-                  name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
-                  tintColor={colors.onSurface}
-                  size={16}
-                />
-                <Text style={[styles.quickSecondaryText, { color: colors.onSurface }]}>
-                  Scan audio
+                <Text style={[styles.avatarBtnText, { color: colors.primary }]}>
+                  {userInitials}
                 </Text>
               </Pressable>
             </View>
 
-            {/* Filter Pills */}
+            {/* Quiet Compact Filter Pills */}
             <View style={styles.filterRow}>
               {([
                 ['all', 'All'],
                 ['calls', 'Calls'],
                 ['scans', 'Scans'],
-                ['risk', 'High risk'],
+                ['flagged', 'Flagged'],
               ] as const).map(([key, label]) => {
                 const active = filter === key;
                 return (
                   <Pressable
                     key={key}
                     accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                     onPress={() => setFilter(key)}
                     style={[
                       styles.filterPill,
                       {
-                        borderColor: active ? colors.primary : colors.outlineVariant,
                         backgroundColor: active
-                          ? colors.surfaceContainer
-                          : 'transparent',
+                          ? colors.primaryContainer
+                          : colors.surfaceLow,
                       },
                     ]}
                   >
@@ -332,37 +438,119 @@ export default function RecentsScreen() {
                 );
               })}
             </View>
+
+            {/* Calm Compact Offline Notice */}
+            {offline ? (
+              <View
+                style={[
+                  styles.offlineNotice,
+                  { backgroundColor: colors.surfaceContainer },
+                ]}
+              >
+                <Text
+                  style={[styles.offlineText, { color: colors.onSurfaceVariant }]}
+                  numberOfLines={1}
+                >
+                  Offline mode · showing saved history
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setRefreshing(true);
+                    loadFeed();
+                  }}
+                  style={[
+                    styles.retryPill,
+                    { backgroundColor: colors.surfaceLow },
+                  ]}
+                >
+                  <Text style={[styles.retryText, { color: colors.primary }]}>
+                    Retry
+                  </Text>
+                </Pressable>
+              </View>
+            ) : historyError ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.offlineNotice,
+                  { backgroundColor: dangerBg },
+                ]}
+              >
+                <Text
+                  style={[styles.offlineText, { color: dangerFg }]}
+                  numberOfLines={2}
+                >
+                  {`History error · ${historyError}`}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setRefreshing(true);
+                    loadFeed();
+                  }}
+                  style={[
+                    styles.retryPill,
+                    { backgroundColor: colors.surfaceLow },
+                  ]}
+                >
+                  <Text style={[styles.retryText, { color: colors.primary }]}>
+                    Retry
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <Text style={[styles.sectionLabel, { color: colors.onSurfaceVariant }]}>
+              Recent
+            </Text>
           </View>
         }
         renderItem={({ item }) => {
-          const accent = tierAccent(item.tier);
+          const isDanger = item.tier === 'INTERVENE';
+          const isWarn = item.tier === 'CHALLENGE';
+          const showFlag = isDanger || isWarn;
+          const flagBg = isDanger ? dangerBg : warnBg;
+          const flagFg = isDanger ? dangerFg : warnFg;
+          const flagText = isDanger
+            ? `Likely AI · ${item.score}`
+            : `Check · ${item.score}`;
+          const tint = getAvatarTint(item.title, isDark);
+
           return (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${tierLabel(item.tier)}, score ${item.score}`}
               onPress={() => openItem(item)}
-              style={[
+              style={({ pressed }) => [
                 styles.row,
-                { borderBottomColor: colors.outlineVariant },
+                {
+                  backgroundColor: pressed
+                    ? colors.surfaceContainer
+                    : colors.surfaceLow,
+                },
               ]}
             >
               <View
                 style={[
-                  styles.iconCircle,
+                  styles.rowAvatar,
                   {
-                    backgroundColor: colors.surfaceLow,
-                    borderColor: colors.outlineVariant,
+                    backgroundColor:
+                      item.kind === 'scan' ? colors.primaryContainer : tint.bg,
                   },
                 ]}
               >
-                <SymbolView
-                  name={
-                    item.kind === 'call'
-                      ? { ios: 'phone.fill', android: 'call', web: 'call' }
-                      : { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }
-                  }
-                  tintColor={accent}
-                  size={16}
-                />
+                {item.kind === 'call' ? (
+                  <Text style={[styles.rowAvatarText, { color: tint.fg }]}>
+                    {getInitials(item.title)}
+                  </Text>
+                ) : (
+                  <SymbolView
+                    name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
+                    tintColor={colors.primary}
+                    size={18}
+                  />
+                )}
               </View>
 
               <View style={styles.rowCenter}>
@@ -372,33 +560,72 @@ export default function RecentsScreen() {
                 >
                   {item.title}
                 </Text>
-                <Text
-                  style={[styles.rowSub, { color: colors.onSurfaceVariant }]}
-                  numberOfLines={1}
-                >
-                  {item.subtitle}
-                </Text>
+                <View style={styles.metaRow}>
+                  <Text
+                    style={[styles.rowSub, { color: colors.onSurfaceVariant }]}
+                    numberOfLines={1}
+                  >
+                    {item.subtitle}
+                  </Text>
+                  {showFlag ? (
+                    <View style={[styles.flagPill, { backgroundColor: flagBg }]}>
+                      <Text style={[styles.flagText, { color: flagFg }]}>
+                        {flagText}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               </View>
 
-              <View style={styles.rowRight}>
-                <Text style={[styles.rowTime, { color: colors.onSurfaceVariant }]}>
-                  {item.timestampLabel}
-                </Text>
-                <Text style={[styles.rowTier, { color: accent }]}>
-                  {tierLabel(item.tier)} · {item.score}
-                </Text>
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  item.phone ? `Call ${item.title}` : `Open details for ${item.title}`
+                }
+                hitSlop={8}
+                onPress={() => {
+                  if (item.phone) {
+                    Linking.openURL(`tel:${item.phone}`).catch(() => {});
+                  } else {
+                    openItem(item);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.callActionBtn,
+                  {
+                    backgroundColor: pressed
+                      ? colors.primaryContainer
+                      : 'transparent',
+                  },
+                ]}
+              >
+                <SymbolView
+                  name={
+                    item.phone
+                      ? { ios: 'phone.fill', android: 'call', web: 'call' }
+                      : { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }
+                  }
+                  tintColor={colors.onSurfaceVariant}
+                  size={item.phone ? 19 : 18}
+                />
+              </Pressable>
             </Pressable>
           );
         }}
         ListEmptyComponent={
-          <View style={styles.emptyBox}>
+          <View
+            style={[
+              styles.emptyCard,
+              { backgroundColor: colors.surfaceLow },
+            ]}
+          >
             <Text style={[styles.emptyTitle, { color: colors.onSurface }]}>
-              No recent activity yet
+              {query.trim() ? 'No matching results' : 'No recent calls or scans'}
             </Text>
             <Text style={[styles.emptyBody, { color: colors.onSurfaceVariant }]}>
-              Start a protected call from Keypad or scan an audio file to see
-              reports, transcripts, and risk scores here.
+              {query.trim()
+                ? 'Try searching by a different name, number, or keyword.'
+                : 'Make a call from Keypad or scan a clip to see activity here.'}
             </Text>
           </View>
         }
@@ -415,130 +642,167 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxxl,
   },
   headerStack: {
-    paddingHorizontal: spacing.pageX,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.sm,
-    gap: spacing.md,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 12,
   },
-  statusCard: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    gap: spacing.xs,
-  },
-  statusRow: {
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    height: 52,
+    borderRadius: 28,
+    paddingLeft: 16,
+    paddingRight: 8,
+    gap: 10,
   },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-  },
-  statusLabel: {
-    ...typography.labelLg,
-    flex: 1,
-  },
-  statusAction: {
-    ...typography.labelSm,
-  },
-  statusSub: {
-    ...typography.monoSm,
-  },
-  errorLine: {
-    ...typography.monoSm,
-  },
-  quickRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
-  quickPrimary: {
-    flex: 1,
-    flexDirection: 'row',
+  brandSlot: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.md,
-    borderRadius: radius.sm,
+    width: 24,
   },
-  quickPrimaryText: {
-    ...typography.labelLg,
-  },
-  quickSecondary: {
+  searchInput: {
     flex: 1,
-    flexDirection: 'row',
+    fontSize: 16,
+    fontWeight: '400',
+    paddingVertical: 8,
+  },
+  clearBtn: {
+    padding: 6,
+  },
+  avatarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.md,
-    borderRadius: radius.sm,
-    borderWidth: 1,
   },
-  quickSecondaryText: {
-    ...typography.labelLg,
+  avatarBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
   filterRow: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    paddingTop: spacing.xs,
+    alignItems: 'center',
+    gap: 8,
   },
   filterPill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
+    minHeight: 40,
+    paddingHorizontal: 16,
     borderRadius: radius.full,
-    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   filterText: {
-    ...typography.labelMd,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  offlineNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 16,
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingVertical: 8,
+    gap: 10,
+  },
+  offlineText: {
+    fontSize: 13,
+    fontWeight: '500',
+    flex: 1,
+  },
+  retryPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+  },
+  retryText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sectionLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 4,
+    paddingTop: 2,
+  },
+  separator: {
+    height: 8,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.pageX,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    gap: spacing.md,
+    marginHorizontal: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    gap: 12,
   },
-  iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    borderWidth: 1,
+  rowAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  rowAvatarText: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
   rowCenter: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   rowTitle: {
-    ...typography.titleMd,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   rowSub: {
-    ...typography.bodyMd,
+    fontSize: 13,
+    flexShrink: 1,
   },
-  rowRight: {
-    alignItems: 'flex-end',
-    gap: 2,
+  flagPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.full,
   },
-  rowTime: {
-    ...typography.labelSm,
-  },
-  rowTier: {
-    ...typography.monoSm,
+  flagText: {
+    fontSize: 11,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  emptyBox: {
-    paddingHorizontal: spacing.pageX,
-    paddingVertical: spacing.xxl,
-    gap: spacing.xs,
+  callActionBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyCard: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    borderRadius: 20,
+    padding: 24,
+    gap: 6,
+    alignItems: 'center',
   },
   emptyTitle: {
-    ...typography.titleMd,
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   emptyBody: {
-    ...typography.bodyMd,
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
   },
 });

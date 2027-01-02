@@ -37,8 +37,6 @@ jobs:
           --cov-config=setup.cfg
 
     - name: Test api/ with pytest
-      env:
-        HAHLOU_API_KEY: ci-test-key
       run: pytest api/ -v
 
   frontend-typecheck:

@@ -1,25 +1,30 @@
 {
   "selected_mode": "robust_mean_logit",
   "calibration": {
-    "scale": 0.269406,
-    "bias": 2.514902,
+    "scale": 0.269336,
+    "bias": 2.514187,
     "metadata": {
       "val_dir": "eval_audio_val",
       "val_n_clips": 96,
       "val_n_views": 288,
       "test_dir_checked_zero_overlap": "eval_audio",
-      "created_at": "2026-12-27T11:07:41.228237+00:00",
-      "val_clean_roc_auc": 0.843316,
-      "val_all_roc_auc": 0.728154
+      "created_at": "2026-12-29T10:13:20.741436+00:00",
+      "val_clean_roc_auc": 0.84375,
+      "val_all_roc_auc": 0.728106,
+      "condition_aware_regimes": [
+        "wideband_clean",
+        "narrowband_8k",
+        "noisy_lt18db"
+      ]
     }
   },
   "modes": {
     "robust_median_logit": {
       "clean": {
         "eer": 0.25,
-        "eer_threshold": 0.001835,
-        "roc_auc": 0.840278,
-        "brier": 0.446932,
+        "eer_threshold": 0.001819,
+        "roc_auc": 0.840712,
+        "brier": 0.446939,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,
@@ -35,10 +40,10 @@
         }
       },
       "all": {
-        "eer": 0.368056,
+        "eer": 0.361111,
         "eer_threshold": 7.3e-05,
-        "roc_auc": 0.713084,
-        "brier": 0.479321,
+        "roc_auc": 0.713108,
+        "brier": 0.479328,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,
@@ -57,9 +62,9 @@
     "robust_mean_logit": {
       "clean": {
         "eer": 0.270833,
-        "eer_threshold": 0.001611,
-        "roc_auc": 0.843316,
-        "brier": 0.449196,
+        "eer_threshold": 0.001607,
+        "roc_auc": 0.84375,
+        "brier": 0.44922,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,
@@ -77,8 +82,8 @@
       "all": {
         "eer": 0.361111,
         "eer_threshold": 7.9e-05,
-        "roc_auc": 0.728154,
-        "brier": 0.479736,
+        "roc_auc": 0.728106,
+        "brier": 0.479747,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,
@@ -97,9 +102,9 @@
     "dual_view_logit": {
       "clean": {
         "eer": 0.25,
-        "eer_threshold": 0.000984,
+        "eer_threshold": 0.000985,
         "roc_auc": 0.829861,
-        "brier": 0.466532,
+        "brier": 0.466559,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,
@@ -117,8 +122,8 @@
       "all": {
         "eer": 0.333333,
         "eer_threshold": 6.1e-05,
-        "roc_auc": 0.715808,
-        "brier": 0.486484,
+        "roc_auc": 0.715567,
+        "brier": 0.486494,
         "at_0.60": {
           "threshold": 0.6,
           "tp": 0,

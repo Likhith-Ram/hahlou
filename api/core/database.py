@@ -2,9 +2,11 @@ import asyncio
 import os
 import time
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator, Optional
 
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 # Edge-first database configuration: defaults to local SQLite (aiosqlite) so
 # Hahlou works offline/on-device without Postgres, while remaining portable
@@ -48,16 +50,71 @@ _db_healthy = False
 _last_db_check = 0.0
 _schema_initialized = False
 
+# Additive SQLite column migrations applied idempotently on existing v1 DBs.
+_SQLITE_MIGRATION_COLUMNS: dict[str, list[tuple[str, str, Optional[str]]]] = {
+    "users": [
+        ("updated_at", "DATETIME", None),
+    ],
+    "telephony_sessions": [
+        ("carrier_call_id", "VARCHAR(128)", "ix_telephony_sessions_carrier_call_id"),
+        ("stir_shaken_attestation", "VARCHAR(8)", None),
+        ("forwarding_diversion", "VARCHAR(64)", None),
+        ("metadata_json", "JSON", None),
+    ],
+    "audio_scans": [
+        ("user_id", "CHAR(32)", "ix_audio_scans_user_id"),
+    ],
+    "audit_events": [
+        ("user_id", "CHAR(32)", "ix_audit_events_user_id"),
+        ("session_id", "CHAR(32)", "ix_audit_events_session_id"),
+    ],
+}
 
-async def _ensure_sqlite_schema() -> None:
+
+def reset_db_state() -> None:
+    """Reset cached DB health circuit-breaker and SQLite schema init flag."""
+    global _db_healthy, _last_db_check, _schema_initialized
+    _db_healthy = False
+    _last_db_check = 0.0
+    _schema_initialized = False
+
+
+def _apply_sqlite_column_migrations(sync_conn: Connection) -> None:
+    """Inspect existing SQLite tables and add missing R3 columns idempotently."""
+    for table_name, columns in _SQLITE_MIGRATION_COLUMNS.items():
+        rows = sync_conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+        if not rows:
+            continue
+        existing_cols = {row[1] for row in rows}
+        for col_name, col_type, index_name in columns:
+            if col_name not in existing_cols:
+                sync_conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+                )
+            if index_name:
+                sync_conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table_name} ({col_name})"
+                    )
+                )
+
+
+async def _ensure_sqlite_schema(target_engine: Optional[AsyncEngine] = None) -> None:
     global _schema_initialized
-    if _schema_initialized or DB_BACKEND == "postgres":
+    if DB_BACKEND == "postgres":
+        return
+    if target_engine is None and _schema_initialized:
         return
     from api.models.base import Base
     import api.models.models  # noqa: F401
-    async with engine.begin() as conn:
+
+    eng: Any = target_engine or engine
+    async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    _schema_initialized = True
+        await conn.run_sync(_apply_sqlite_column_migrations)
+    if target_engine is None:
+        _schema_initialized = True
 
 
 def _is_db_offline_error(exc: BaseException) -> bool:

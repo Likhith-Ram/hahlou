@@ -378,10 +378,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         y_clean = []
         raw_all = []
         y_all = []
+        regimes_all = []
         for cond, lbl, y in val_views:
             res = score_audio_robust(session, y, mode=mode, calibrator=None)
             raw_all.append(res.raw_prob_ai)
             y_all.append(lbl)
+            regimes_all.append(res.regime)
             if cond == "clean":
                 raw_clean.append(res.raw_prob_ai)
                 y_clean.append(lbl)
@@ -398,6 +400,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             "rc": rc,
             "ya": ya,
             "ra": ra,
+            "regimes_all": regimes_all,
             "clean": m_clean,
             "all": m_all,
         }
@@ -406,9 +409,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     best_mode = max(mode_results.keys(), key=lambda m: mode_results[m]["all"]["roc_auc"])
     print(f"\nSelected mode on VAL split (clean+stress ROC-AUC): {best_mode}")
 
-    # Fit Platt calibrator strictly on clean+stress validation logits (balanced classes).
+    # Fit global Platt calibrator AND per-regime condition-aware calibrators strictly on VAL split.
     best_data = mode_results[best_mode]
-    cal = fit_platt_from_scores(
+    regimes_map: dict[str, dict[str, float]] = {}
+    reg_arr = np.array(best_data["regimes_all"], dtype=object)
+    for reg_name in ("wideband_clean", "narrowband_8k", "noisy_lt18db"):
+        mask = reg_arr == reg_name
+        y_reg = best_data["ya"][mask]
+        r_reg = best_data["ra"][mask]
+        if len(y_reg) >= 16 and len(set(int(v) for v in y_reg)) == 2:
+            r_cal = fit_platt_from_scores(y_reg, r_reg, scoring_mode=best_mode, metadata={})
+            regimes_map[reg_name] = {"scale": r_cal.scale, "bias": r_cal.bias}
+            print(f"  Fitted regime '{reg_name}' (n={len(y_reg)}): scale={r_cal.scale}, bias={r_cal.bias}")
+
+    base_cal = fit_platt_from_scores(
         best_data["ya"],
         best_data["ra"],
         scoring_mode=best_mode,
@@ -420,12 +434,26 @@ def main(argv: Optional[list[str]] = None) -> int:
             "created_at": datetime.now(timezone.utc).isoformat(),
             "val_clean_roc_auc": best_data["clean"]["roc_auc"],
             "val_all_roc_auc": best_data["all"]["roc_auc"],
+            "condition_aware_regimes": list(regimes_map.keys()),
         },
     )
+    cal = PlattCalibrator(
+        scale=base_cal.scale,
+        bias=base_cal.bias,
+        scoring_mode=base_cal.scoring_mode,
+        metadata=base_cal.metadata,
+        regimes=regimes_map,
+    )
 
-    print(f"\nFitted Platt calibrator: scale={cal.scale}, bias={cal.bias} (mode={cal.scoring_mode})")
-    cal_clean = np.array([cal.apply(float(p)) for p in best_data["rc"]], dtype=np.float64)
-    cal_all = np.array([cal.apply(float(p)) for p in best_data["ra"]], dtype=np.float64)
+    print(
+        f"\nFitted Platt calibrator: global=(scale={cal.scale}, bias={cal.bias}), "
+        f"regimes={len(cal.regimes)} (mode={cal.scoring_mode})"
+    )
+    cal_clean = np.array([cal.apply(float(p), regime="wideband_clean") for p in best_data["rc"]], dtype=np.float64)
+    cal_all = np.array(
+        [cal.apply(float(p), regime=str(rg)) for p, rg in zip(best_data["ra"], best_data["regimes_all"])],
+        dtype=np.float64,
+    )
     _eval_summary("calibrated (val clean)", best_data["yc"], cal_clean)
     _eval_summary("calibrated (val all)", best_data["ya"], cal_all)
 

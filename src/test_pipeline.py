@@ -383,6 +383,28 @@ class TestStreamPipeline(unittest.TestCase):
             self.assertGreaterEqual(r.prob_ai, 0.0)
             self.assertLessEqual(r.prob_ai, 1.0)
 
+    def test_regime_detected_on_speech_and_default_on_silence(self) -> None:
+        """StreamPipeline should populate acoustic regime on non-silent windows."""
+        t = np.linspace(0, 3.0, SAMPLE_RATE * 3, endpoint=False, dtype=np.float32)
+        env = np.where((t % 1.0) > 0.3, 1.0, 0.0).astype(np.float32)
+        wb = env * (0.25 * np.sin(2 * np.pi * 800.0 * t) + 0.1 * np.sin(2 * np.pi * 5500.0 * t))
+        nb = env * (0.25 * np.sin(2 * np.pi * 800.0 * t))
+        rng = np.random.default_rng(0)
+        noisy = np.clip(wb + rng.normal(0.0, 0.05, size=wb.shape).astype(np.float32), -1.0, 1.0)
+        silence = np.zeros(SAMPLE_RATE * 3, dtype=np.float32)
+
+        for sig, expected_regime, expected_silence in (
+            (wb, "wideband_clean", False),
+            (nb, "narrowband_8k", False),
+            (noisy, "noisy_lt18db", False),
+            (silence, "wideband_clean", True),
+        ):
+            sp = StreamPipeline(session=self._make_mock_session(0.2))
+            res = sp.write(sig)
+            self.assertEqual(len(res), 1)
+            self.assertEqual(res[0].is_silence, expected_silence)
+            self.assertEqual(res[0].regime, expected_regime)
+
     def test_multiple_writes_accumulate(self) -> None:
         """Multiple small writes should accumulate in the buffer correctly."""
         sp = StreamPipeline(session=self._make_mock_session())

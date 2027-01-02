@@ -5,6 +5,7 @@ Tests are updated to supply the X-API-Key header (CRIT-03 fix).
 The test key is injected via environment variable before the app is imported.
 """
 
+import asyncio
 import io
 import os
 import wave
@@ -12,18 +13,61 @@ import wave
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # ── Inject a test API key BEFORE importing the app so security.py picks it up.
 TEST_KEY = "test-api-key-for-pytest"
 os.environ.setdefault("HAHLOU_API_KEY", TEST_KEY)
 
+from api.core.database import get_db  # noqa: E402
+from api.core.rate_limit import get_rate_limiter  # noqa: E402
 from api.main import app  # noqa: E402  (must be after env var is set)
+from api.models.base import Base  # noqa: E402
+from api.services.otp_service import clear_memory_otp_store  # noqa: E402
 
 
 @pytest.fixture
-def client():
-    with TestClient(app) as c:
-        yield c
+def client(tmp_path):
+    db_file = tmp_path / "test_main.db"
+    eng = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}", echo=False)
+    session_factory = async_sessionmaker(
+        bind=eng,
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+    async def _init_schema() -> None:
+        async with eng.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    asyncio.run(_init_schema())
+
+    async def _override_get_db():
+        async with session_factory() as session:
+            try:
+                yield session
+                if session.is_active:
+                    await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
+    prev_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = _override_get_db
+    asyncio.run(get_rate_limiter().reset())
+    clear_memory_otp_store()
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        if prev_override is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = prev_override
+        asyncio.run(get_rate_limiter().reset())
+        clear_memory_otp_store()
+        asyncio.run(eng.dispose())
 
 
 AUTH = {"X-API-Key": TEST_KEY}
@@ -302,3 +346,118 @@ def test_analyze_empty_and_unsupported_codec(client):
         headers=AUTH,
     )
     assert corrupt.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("extra_data", "expected_calls"),
+    [
+        ({}, 1),
+        ({"persist": "true"}, 1),
+        ({"persist": "false"}, 0),
+    ],
+)
+def test_analyze_persist_flag(client, extra_data, expected_calls):
+    """POST /analyze persists only when persist is omitted (default True) or true."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from api.core.database import get_db
+
+    async def _fake_get_db():
+        yield MagicMock()
+
+    fake_repo = MagicMock()
+    fake_repo.create_scan = AsyncMock(return_value=None)
+    prev_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = _fake_get_db
+    try:
+        with patch("api.main.ScanRepository", return_value=fake_repo):
+            res = client.post(
+                "/analyze",
+                files={"file": ("persist_test.wav", create_dummy_wav(), "audio/wav")},
+                data=extra_data,
+                headers=AUTH,
+            )
+    finally:
+        if prev_override is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = prev_override
+
+    assert res.status_code == 200
+    assert fake_repo.create_scan.await_count == expected_calls
+
+
+def test_stream_calibration_matches_analyze(client):
+    """WebSocket /stream must calibrate with regime and re-classify, skipping silence/fallback."""
+    from unittest.mock import MagicMock, patch
+    from src.classify import classify
+    from src.pipeline import WindowResult
+    from src.scoring import PlattCalibrator
+
+    cal = PlattCalibrator(
+        scale=1.0,
+        bias=-1.0,
+        regimes={"narrowband_8k": {"scale": 1.0, "bias": 5.0}},
+    )
+    pcm = np.zeros(1600, dtype=np.float32).tobytes()
+
+    speech_win = WindowResult(
+        window_index=0,
+        prob_ai=0.05,
+        verdict="Human",
+        risk_band="LOW RISK — likely genuine",
+        risk_css="risk-low",
+        is_silence=False,
+        regime="narrowband_8k",
+    )
+    expected_prob = cal.apply(0.05, regime="narrowband_8k")
+    exp_verdict, exp_band, exp_css = classify(expected_prob)
+
+    with (
+        patch("api.main.get_session", return_value=MagicMock()),
+        patch("api.main._load_calibrator_once", return_value=cal),
+        patch("api.main._process_window_sync", return_value=[speech_win]),
+    ):
+        with client.websocket_connect("/stream") as ws:
+            ws.send_text(TEST_KEY)
+            ws.send_bytes(pcm)
+            msg = ws.receive_json()
+            assert msg["calibrated"] is True
+            assert msg["regime"] == "narrowband_8k"
+            assert msg["prob_ai"] == pytest.approx(expected_prob)
+            assert msg["verdict"] == exp_verdict
+            assert msg["risk_band"] == exp_band
+            assert msg["risk_css"] == exp_css
+
+    silence_win = WindowResult(
+        window_index=0,
+        prob_ai=0.0,
+        verdict="Human",
+        risk_band="LOW RISK — silence / no speech",
+        risk_css="risk-low",
+        is_silence=True,
+    )
+    with (
+        patch("api.main.get_session", return_value=MagicMock()),
+        patch("api.main._load_calibrator_once", return_value=cal),
+        patch("api.main._process_window_sync", return_value=[silence_win]),
+    ):
+        with client.websocket_connect("/stream") as ws:
+            ws.send_text(TEST_KEY)
+            ws.send_bytes(pcm)
+            msg = ws.receive_json()
+            assert msg["calibrated"] is False
+            assert msg["prob_ai"] == 0.0
+            assert msg["risk_band"] == "LOW RISK — silence / no speech"
+
+    with (
+        patch("api.main.get_session", return_value=None),
+        patch("api.main._load_calibrator_once", return_value=cal),
+        patch("api.main._process_window_sync", return_value=[speech_win]),
+    ):
+        with client.websocket_connect("/stream") as ws:
+            ws.send_text(TEST_KEY)
+            ws.send_bytes(pcm)
+            msg = ws.receive_json()
+            assert msg["calibrated"] is False
+            assert msg["prob_ai"] == pytest.approx(0.05)
+            assert msg["verdict"] == "Human"
