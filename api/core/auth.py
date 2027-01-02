@@ -184,9 +184,13 @@ def _b64url_decode(segment: str) -> bytes:
         raise InvalidTokenError("Malformed base64url segment in token.")
     padded = segment + ("=" * (-len(segment) % 4))
     try:
-        return base64.urlsafe_b64decode(padded.encode("ascii"))
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
     except Exception as exc:
         raise InvalidTokenError("Failed to decode base64url token segment.") from exc
+    # Reject non-zero trailing padding bits (RFC 4648 §3.5 / JWT malleability guard).
+    if _b64url_encode(raw) != segment:
+        raise InvalidTokenError("Non-canonical base64url segment in token.")
+    return raw
 
 
 def _json_compact(obj: dict[str, Any]) -> bytes:
