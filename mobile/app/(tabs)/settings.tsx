@@ -79,7 +79,6 @@ export default function SettingsScreen() {
   const {
     colors,
     themeMode,
-    resolvedTheme,
     setThemeMode,
     detectionLanguage,
     setDetectionLanguage,
@@ -98,8 +97,7 @@ export default function SettingsScreen() {
     clearCallSessions,
   } = useApp();
 
-  const isDark = resolvedTheme === 'dark';
-  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
+  const callGreen = colors.callGreen;
 
   const [urlInput, setUrlInput] = useState(backendUrlOverride || DEFAULT_API_BASE_URL);
   const [testing, setTesting] = useState(false);

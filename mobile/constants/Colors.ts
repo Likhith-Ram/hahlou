@@ -25,13 +25,14 @@ export interface AppPalette {
   onSurfaceVariant: string;
   outline: string;
   outlineVariant: string;
-  // Optional Google Phone semantic & navigation tokens
-  callGreen?: string;
-  onCallGreen?: string;
-  warnContainer?: string;
-  dangerContainer?: string;
-  navIndicator?: string;
-  navBackground?: string;
+  // Google Phone semantic & navigation tokens
+  callGreen: string;
+  onCallGreen: string;
+  safeContainer: string;
+  warnContainer: string;
+  dangerContainer: string;
+  navIndicator: string;
+  navBackground: string;
 }
 
 export const palette: { dark: AppPalette; light: AppPalette } = {
@@ -57,6 +58,7 @@ export const palette: { dark: AppPalette; light: AppPalette } = {
     outlineVariant: 'rgba(255, 255, 255, 0.08)',
     callGreen: '#6DD58C',
     onCallGreen: '#0A3818',
+    safeContainer: '#142B1E',
     warnContainer: '#3A2E14',
     dangerContainer: '#411818',
     navIndicator: '#004A77',
@@ -84,6 +86,7 @@ export const palette: { dark: AppPalette; light: AppPalette } = {
     outlineVariant: 'rgba(17, 24, 39, 0.08)',
     callGreen: '#146C2E',
     onCallGreen: '#FFFFFF',
+    safeContainer: '#E6F4EA',
     warnContainer: '#FEF7E0',
     dangerContainer: '#FCE8E6',
     navIndicator: '#D3E3FD',

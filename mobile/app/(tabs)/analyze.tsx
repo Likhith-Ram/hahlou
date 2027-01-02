@@ -121,18 +121,16 @@ function CheckCircleIcon({ color }: { color: string }) {
 export default function AnalyzeScreen() {
   const {
     colors,
-    resolvedTheme,
     isTrustedPhone,
     trustedPhones,
     isAuthenticatedV2,
     detectionLanguage,
   } = useApp();
-  const isDark = resolvedTheme === 'dark';
 
-  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
-  const safeSoftBg = isDark ? '#142B1E' : '#E6F4EA';
-  const dangerSoftBg = colors.dangerContainer ?? (isDark ? '#411818' : '#FCE8E6');
-  const warnSoftBg = colors.warnContainer ?? (isDark ? '#3A2E14' : '#FEF7E0');
+  const callGreen = colors.callGreen;
+  const safeSoftBg = colors.safeContainer;
+  const dangerSoftBg = colors.dangerContainer;
+  const warnSoftBg = colors.warnContainer;
 
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [transcript, setTranscript] = useState('');

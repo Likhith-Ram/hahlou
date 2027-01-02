@@ -24,13 +24,12 @@ function formatDuration(seconds: number): string {
 
 export default function CallDetailScreen() {
   const router = useRouter();
-  const { colors, resolvedTheme, callSessions } = useApp();
-  const isDark = resolvedTheme === 'dark';
+  const { colors, callSessions } = useApp();
 
-  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
-  const warnBg = colors.warnContainer ?? (isDark ? '#3A2E14' : '#FEF7E0');
-  const dangerBg = colors.dangerContainer ?? (isDark ? '#411818' : '#FCE8E6');
-  const safeBg = isDark ? '#142B1E' : '#E6F4EA';
+  const callGreen = colors.callGreen;
+  const warnBg = colors.warnContainer;
+  const dangerBg = colors.dangerContainer;
+  const safeBg = colors.safeContainer;
 
   const params = useLocalSearchParams<{
     sessionId?: string;

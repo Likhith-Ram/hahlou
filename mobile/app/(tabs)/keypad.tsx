@@ -33,11 +33,10 @@ const KEYS: Array<Array<{ d: string; sub?: string }>> = [
 
 export default function KeypadScreen() {
   const router = useRouter();
-  const { colors, resolvedTheme, isTrustedPhone } = useApp();
-  const isDark = resolvedTheme === 'dark';
+  const { colors, isTrustedPhone } = useApp();
 
-  const callGreenBg = isDark ? '#6DD58C' : '#146C2E';
-  const callGreenFg = isDark ? '#0A3818' : '#FFFFFF';
+  const callGreenBg = colors.callGreen;
+  const callGreenFg = colors.onCallGreen;
 
   const [number, setNumber] = useState('');
   const [contactsIndex, setContactsIndex] = useState<Array<{ name: string; phone: string }>>([]);

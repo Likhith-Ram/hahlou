@@ -187,20 +187,18 @@ export default function MonitorScreen() {
   const router = useRouter();
   const {
     colors,
-    resolvedTheme,
     addCallSession,
     isTrustedPhone,
     trustedPhones,
     isAuthenticatedV2,
     detectionLanguage,
   } = useApp();
-  const isDark = resolvedTheme === 'dark';
   const params = useLocalSearchParams<{ name?: string; number?: string; sessionId?: string }>();
 
-  const callGreen = colors.callGreen ?? (isDark ? '#6DD58C' : '#146C2E');
-  const safeSoftBg = isDark ? '#142B1E' : '#E6F4EA';
-  const dangerSoftBg = colors.dangerContainer ?? (isDark ? '#411818' : '#FCE8E6');
-  const warnSoftBg = colors.warnContainer ?? (isDark ? '#3A2E14' : '#FEF7E0');
+  const callGreen = colors.callGreen;
+  const safeSoftBg = colors.safeContainer;
+  const dangerSoftBg = colors.dangerContainer;
+  const warnSoftBg = colors.warnContainer;
 
   const calleeName = params.name?.trim() || '';
   const calleeNumber = params.number?.trim() || '';

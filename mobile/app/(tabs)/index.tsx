@@ -115,10 +115,10 @@ export default function RecentsScreen() {
   } = useApp();
   const isDark = resolvedTheme === 'dark';
 
-  const warnBg = isDark ? '#3A2E14' : '#FEF7E0';
-  const warnFg = isDark ? '#FDE293' : '#8A5A00';
-  const dangerBg = isDark ? '#411818' : '#FCE8E6';
-  const dangerFg = isDark ? '#F2B8B5' : '#B3261E';
+  const warnBg = colors.warnContainer;
+  const warnFg = colors.secondary;
+  const dangerBg = colors.dangerContainer;
+  const dangerFg = colors.error;
 
   const [scans, setScans] = useState<HistoryEntry[]>([]);
   const [v2Scans, setV2Scans] = useState<ScanHistoryItemV2[]>([]);
