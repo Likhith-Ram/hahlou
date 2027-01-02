@@ -2,7 +2,7 @@
  * app/(tabs)/_layout.tsx — Familiar Google Phone–style 5-tab bar:
  * Recents, Contacts, Keypad, Check (route: analyze), Settings
  * with Material 3 pill active-tab indicators and borderless tonal surface.
- * (Active call monitor & legacy history stay hidden from the bar.)
+ * (Active call monitor stays hidden from the bar.)
  */
 
 import { Tabs } from 'expo-router';
@@ -137,7 +137,6 @@ export default function TabLayout() {
         name="monitor"
         options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
-      <Tabs.Screen name="history" options={{ href: null }} />
     </Tabs>
   );
 }
