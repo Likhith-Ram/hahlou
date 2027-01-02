@@ -558,16 +558,26 @@ def export_student_onnx_and_benchmark(
             logit, _ = self.net(wav)
             return torch.sigmoid(logit).unsqueeze(-1)
 
-    torch.onnx.export(
-        _OnnxWrapper(student_cpu),
-        dummy,
-        str(fp32_path),
-        input_names=["waveform"],
-        output_names=["prob_ai"],
-        dynamic_axes={"waveform": {0: "batch", 1: "samples"}, "prob_ai": {0: "batch"}},
-        opset_version=17,
-    )
-    quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QInt8)
+    import inspect
+
+    export_kwargs: dict[str, Any] = {
+        "input_names": ["waveform"],
+        "output_names": ["prob_ai"],
+        "dynamic_axes": {"waveform": {0: "batch", 1: "samples"}, "prob_ai": {0: "batch"}},
+        "opset_version": 17,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+    torch.onnx.export(_OnnxWrapper(student_cpu), dummy, str(fp32_path), **export_kwargs)
+    try:
+        quantize_dynamic(
+            str(fp32_path),
+            str(int8_path),
+            weight_type=QuantType.QInt8,
+            op_types_to_quantize=["MatMul", "Gemm"],
+        )
+    except Exception:
+        quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QUInt8)
 
     def _eval_onnx(onnx_path: Path) -> list[PredictionRecord]:
         sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
